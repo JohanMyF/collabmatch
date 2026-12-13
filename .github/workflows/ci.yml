@@ -143,3 +143,7 @@ jobs:
           path: export/
           if-no-files-found: error
           retention-days: 14
+
+      - name: 11. PHPUnit functional testing
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: moodle-plugin-ci phpunit --fail-on-warning    
