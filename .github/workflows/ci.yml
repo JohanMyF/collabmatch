@@ -90,3 +90,52 @@ jobs:
       - name: 8. Grunt - JavaScript and CSS
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: moodle-plugin-ci grunt --max-lint-warnings 0
+        
+      - name: 9. Collect generated JavaScript files
+        id: collect
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -e
+
+          mkdir -p export/amd/build
+
+          for DIR in \
+            moodle/public/mod/collabmatch/amd/build \
+            plugin/amd/build
+          do
+            if [ -d "$DIR" ]; then
+              echo "Examining $DIR"
+
+              for FILE in "$DIR"/*.min.js "$DIR"/*.min.js.map
+              do
+                if [ -f "$FILE" ]; then
+                  cp "$FILE" export/amd/build/
+                fi
+              done
+
+              if [ -f export/amd/build/timer_circle.min.js.map ]; then
+                break
+              fi
+            fi
+          done
+
+          echo "Files collected:"
+          ls -lh export/amd/build/
+
+          for SRC in plugin/amd/src/*.js
+          do
+            NAME=$(basename "$SRC" .js)
+            test -s "export/amd/build/$NAME.min.js"
+            test -s "export/amd/build/$NAME.min.js.map"
+          done
+
+          echo "All JavaScript files and source maps are present."
+
+      - name: 10. Save JavaScript files for download
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: CollabMatch-Generated-JavaScript
+          path: export/
+          if-no-files-found: error
+          retention-days: 14
