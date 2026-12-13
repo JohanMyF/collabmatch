@@ -91,45 +91,49 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: moodle-plugin-ci grunt --max-lint-warnings 0
         
-      - name: 9. Collect generated JavaScript files
+      - name: 9. Rebuild and collect JavaScript files
         id: collect
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           set -e
 
-          mkdir -p export/amd/build
+          echo "Preparing Moodle JavaScript build environment"
 
-          for DIR in \
-            moodle/public/mod/collabmatch/amd/build \
-            plugin/amd/build
-          do
-            if [ -d "$DIR" ]; then
-              echo "Examining $DIR"
+          cd "$GITHUB_WORKSPACE/moodle"
 
-              for FILE in "$DIR"/*.min.js "$DIR"/*.min.js.map
-              do
-                if [ -f "$FILE" ]; then
-                  cp "$FILE" export/amd/build/
-                fi
-              done
+          if [ -f "$HOME/.nvm/nvm.sh" ]; then
+            source "$HOME/.nvm/nvm.sh"
+            nvm use
+          fi
 
-              if [ -f export/amd/build/timer_circle.min.js.map ]; then
-                break
-              fi
-            fi
-          done
+          echo "Node version:"
+          node --version
 
-          echo "Files collected:"
-          ls -lh export/amd/build/
+          echo "Rebuilding Collaborative Match JavaScript"
 
-          for SRC in plugin/amd/src/*.js
+          ./node_modules/.bin/grunt amd --root=public/mod/collabmatch
+
+          echo "Collecting newly generated files"
+
+          BUILDDIR="$GITHUB_WORKSPACE/moodle/public/mod/collabmatch/amd/build"
+          EXPORTDIR="$GITHUB_WORKSPACE/export/amd/build"
+
+          mkdir -p "$EXPORTDIR"
+
+          cp "$BUILDDIR"/*.min.js "$EXPORTDIR/"
+          cp "$BUILDDIR"/*.min.js.map "$EXPORTDIR/"
+
+          echo "Files ready for download:"
+          ls -lh "$EXPORTDIR"
+
+          for SRC in "$GITHUB_WORKSPACE"/plugin/amd/src/*.js
           do
             NAME=$(basename "$SRC" .js)
-            test -s "export/amd/build/$NAME.min.js"
-            test -s "export/amd/build/$NAME.min.js.map"
+            test -s "$EXPORTDIR/$NAME.min.js"
+            test -s "$EXPORTDIR/$NAME.min.js.map"
           done
 
-          echo "All JavaScript files and source maps are present."
+          echo "All JavaScript files and source maps collected."
 
       - name: 10. Save JavaScript files for download
         if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
