@@ -104,6 +104,7 @@ $string['messageprovider:gameinvite'] = 'Game invitation';
 $string['modulename'] = 'Collaborative Match';
 $string['modulename_help'] = 'Collaborative Match is a turn-based shared-state activity for one learner or two learners.';
 $string['modulenameplural'] = 'Collaborative Matches';
+$string['movesubmittedsuccessfully'] = 'Move submitted successfully.';
 $string['multiplayermode'] = 'Multiplayer mode';
 $string['noactivegamefound'] = 'No active game found.';
 $string['noavailablelearners'] = 'No available learners have been active in this course in the last few minutes.';
