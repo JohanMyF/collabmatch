@@ -208,7 +208,7 @@ class submit_move extends external_api {
 
         $DB->update_record('collabmatch_game', $game);
 
-        collabmatch_update_grades($collabmatch, $USER->id);
+        collabmatch_update_grades($collabmatch, $game->playera);
         if (!empty($game->playerb)) {
             collabmatch_update_grades($collabmatch, $game->playerb);
         }
