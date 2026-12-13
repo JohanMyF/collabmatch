@@ -37,8 +37,8 @@ require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
  * @package    mod_collabmatch
  * @copyright  2026 Johan Venter
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[\PHPUnit\Framework\Attributes\CoversNothing]
 final class scoring_test extends \advanced_testcase {
     /**
      * Ignore blank lines and incomplete pairs when counting questions.
