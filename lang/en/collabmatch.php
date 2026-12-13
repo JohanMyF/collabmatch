@@ -211,3 +211,14 @@ $string['noactivegamefound'] = 'No active game found.';
 $string['turnalreadychanged'] = 'Turn already changed.';
 
 $string['cleanupstalegamestask'] = 'Cleanup stale CollabMatch games';
+
+$string['finishedstatesolo'] = 'Game Over! Your last score was {$a->score} out of {$a->total} correct.';
+$string['finishedstatemulti'] = 'Game Over! {$a->youname} scored {$a->youscore} and {$a->partnername} scored {$a->partnerscore}. {$a->result}';
+$string['finishedstatewon'] = 'You won!';
+$string['finishedstatelost'] = 'You lost.';
+$string['finishedstatedraw'] = 'It was a draw.';
+
+$string['collabmatch:addinstance'] = 'Add a new Collaborative Match activity';
+$string['collabmatch:view'] = 'View Collaborative Match';
+$string['collabmatch:play'] = 'Play Collaborative Match';
+$string['collabmatch:manage'] = 'Manage Collaborative Match';

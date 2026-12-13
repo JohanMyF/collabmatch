@@ -82,7 +82,35 @@ class provider implements metadata_provider, request_provider {
 
         return $collection;
     }
+    /**
+     * Delete all user data for all users in the specified context.
+     *
+     * @param \context $context The context to delete data from.
+     * @throws \dml_exception
+     */
+    public static function delete_data_for_all_users_in_context(\context $context): void {
+        global $DB;
 
+        if (!$context instanceof \context_module) {
+            return;
+        }
+
+        $cm = get_coursemodule_from_id('collabmatch', $context->instanceid, 0, false, MUST_EXIST);
+        $collabmatchid = (int) $cm->instance;
+
+        $games = $DB->get_records('collabmatch_game', ['collabmatchid' => $collabmatchid], '', 'id');
+
+        if ($games) {
+            $gameids = array_keys($games);
+            list($insql, $params) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
+
+            $DB->delete_records_select('collabmatch_move', "gameid $insql", $params);
+        }
+
+        $DB->delete_records('collabmatch_game', ['collabmatchid' => $collabmatchid]);
+    }
+    
+    
     /**
      * Get the list of contexts containing user data for the specified user.
      *
@@ -433,4 +461,3 @@ class provider implements metadata_provider, request_provider {
         }
     }
 }
-

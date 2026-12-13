@@ -25,7 +25,7 @@
 .collabmatch-min {
     max-width: 980px;
     margin: 0 auto;
-    overflow: hidden;
+    
 }
 
 .collabmatch-topbar {
@@ -100,11 +100,12 @@
     grid-template-columns: minmax(0, 1.2fr) 320px;
     gap: 18px;
 }
-
 .collabmatch-col {
     display: grid;
     gap: 18px;
+    min-width: 0;
 }
+
 
 .collabmatch-card {
     background: #fff;
@@ -143,15 +144,17 @@
 }
 
 .collabmatch-select {
-    width: 100%;
-    max-width: 100%;
+    display: block;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .collabmatch-submit-btn,
 .collabmatch-full-btn {
-    width: 100%;
+    width: auto;
 }
-
 .collabmatch-score-strip {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -267,18 +270,18 @@
         grid-template-columns: 1fr auto 1fr;
     }
 }
-
 .collabmatch-finished-panel {
     margin: 1rem 0 1.5rem 0;
-    padding: 1.5rem;
-    background: #b9dfb8;
-    border: 2px solid #2f4f2f;
-    text-align: center;
-    border-radius: 0;
+    padding: 1rem 1.25rem;
+    background: #dff0d8;
+    border: 1px solid #c3e6cb;
+    border-radius: 0.5rem;
+    text-align: left;
 }
 
 .collabmatch-finished-message {
     margin: 0;
-    font-size: 1.5rem;
-    color: #111;
+    font-size: 1rem;
+    color: #2f4f2f;
+    line-height: 1.5;
 }
