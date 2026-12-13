@@ -42,7 +42,6 @@ use external_value;
  * @package mod_collabmatch
  */
 class get_state extends external_api {
-
     /**
      * Parameters definition.
      *

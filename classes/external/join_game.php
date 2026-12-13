@@ -44,7 +44,6 @@ use moodle_exception;
  * @package mod_collabmatch
  */
 class join_game extends external_api {
-
     /**
      * Parameters definition.
      *

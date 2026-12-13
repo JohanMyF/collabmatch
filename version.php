@@ -26,15 +26,11 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'mod_collabmatch';
 
-/**
- * Plugin version (Date: YYYYMMDDXX).
- * Bump this to trigger Moodle upgrade steps.
- */
+// Plugin version (Date: YYYYMMDDXX).
+// Bump this to trigger Moodle upgrade steps.
 $plugin->version = 2026041700;
 
-/**
- * Minimum Moodle version required.
- */
+// Minimum Moodle version required.
 $plugin->requires = 2024042200;
 
 $plugin->maturity = MATURITY_ALPHA;

@@ -46,7 +46,6 @@ require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
  * @package mod_collabmatch
  */
 class cleanup_stale_games extends \core\task\scheduled_task {
-
     /**
      * Human-readable task name shown in the Moodle scheduled tasks UI.
      *

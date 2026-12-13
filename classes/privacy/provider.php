@@ -31,8 +31,6 @@
 
 namespace mod_collabmatch\privacy;
 
-defined('MOODLE_INTERNAL') || die();
-
 use context;
 use context_module;
 use core_privacy\local\metadata\collection;
@@ -52,7 +50,6 @@ use stdClass;
  * Privacy provider implementation for CollabMatch.
  */
 class provider implements metadata_provider, request_provider {
-
     /**
      * Describe the personal data stored by the plugin.
      *
@@ -102,15 +99,15 @@ class provider implements metadata_provider, request_provider {
 
         if ($games) {
             $gameids = array_keys($games);
-            list($insql, $params) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
+            [$insql, $params] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
 
             $DB->delete_records_select('collabmatch_move', "gameid $insql", $params);
         }
 
         $DB->delete_records('collabmatch_game', ['collabmatchid' => $collabmatchid]);
     }
-    
-    
+
+
     /**
      * Get the list of contexts containing user data for the specified user.
      *
@@ -190,7 +187,7 @@ class provider implements metadata_provider, request_provider {
             return;
         }
 
-        list($cminsql, $cmparams) = $DB->get_in_or_equal($instanceids, SQL_PARAMS_QM);
+        [$cminsql, $cmparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_QM);
 
         $cms = $DB->get_records_select(
             'course_modules',
@@ -209,7 +206,7 @@ class provider implements metadata_provider, request_provider {
             $collabmatchids[(int)$cm->instance] = (int)$cm->instance;
         }
 
-        list($collabinsql, $collabparams) = $DB->get_in_or_equal(array_values($collabmatchids), SQL_PARAMS_QM);
+        [$collabinsql, $collabparams] = $DB->get_in_or_equal(array_values($collabmatchids), SQL_PARAMS_QM);
 
         $collabmatches = $DB->get_records_select(
             'collabmatch',
@@ -264,10 +261,12 @@ class provider implements metadata_provider, request_provider {
                     'id' => $game->id,
                     'playera' => ($game->playera == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->playera,
                     'playerb' => ($game->playerb == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->playerb,
-                    'currentturn' => ($game->currentturn == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->currentturn,
+                    'currentturn' => ($game->currentturn == $userid)
+                        ? get_string('privacy:you', 'mod_collabmatch') : $game->currentturn,
                     'status' => $game->status,
                     'lastmove' => $game->lastmove,
-                    'lastplayer' => ($game->lastplayer == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->lastplayer,
+                    'lastplayer' => ($game->lastplayer == $userid)
+                        ? get_string('privacy:you', 'mod_collabmatch') : $game->lastplayer,
                     'lastmovetime' => transform::datetime($game->lastmovetime),
                     'timecreated' => transform::datetime($game->timecreated),
                     'timemodified' => transform::datetime($game->timemodified),
@@ -326,8 +325,6 @@ class provider implements metadata_provider, request_provider {
      * @throws dml_exception
      */
     public static function get_users_in_context(userlist $userlist): void {
-        global $DB;
-
         $context = $userlist->get_context();
         if (!$context instanceof context_module) {
             return;

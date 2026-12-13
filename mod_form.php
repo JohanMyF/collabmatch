@@ -32,7 +32,6 @@ require_once($CFG->dirroot . '/course/moodleform_mod.php');
  * @package    mod_collabmatch
  */
 class mod_collabmatch_mod_form extends moodleform_mod {
-
     /**
      * Defines the form fields.
      */

@@ -45,7 +45,11 @@ use stdClass;
  * @package mod_collabmatch
  */
 class submit_move extends external_api {
-
+    /**
+     * Describes the move parameters.
+     *
+     * @return external_function_parameters Parameter definitions.
+     */
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'cmid' => new external_value(PARAM_INT, 'Course module ID'),
@@ -54,6 +58,14 @@ class submit_move extends external_api {
         ]);
     }
 
+    /**
+     * Processes a player move.
+     *
+     * @param int $cmid Course module ID.
+     * @param string $item Selected item.
+     * @param string $zone Selected destination.
+     * @return array Result of the move.
+     */
     public static function execute(int $cmid, string $item, string $zone): array {
         global $DB, $USER;
 
@@ -215,6 +227,11 @@ class submit_move extends external_api {
         ];
     }
 
+    /**
+     * Describes the move result.
+     *
+     * @return external_single_structure Response fields.
+     */
     public static function execute_returns(): external_single_structure {
         return new external_single_structure([
             'success' => new external_value(PARAM_BOOL, 'Whether the move was accepted'),

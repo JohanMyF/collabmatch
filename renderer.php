@@ -22,15 +22,12 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Main renderer for CollabMatch.
  *
  * @package    mod_collabmatch
  */
 class mod_collabmatch_renderer extends plugin_renderer_base {
-
     /**
      * Render the top help button and help panel.
      *
@@ -39,7 +36,8 @@ class mod_collabmatch_renderer extends plugin_renderer_base {
      */
     public function render_help_panel(string $howitworkstext): string {
         $output = html_writer::start_div('collabmatch-topbar');
-        $output .= html_writer::tag('button',
+        $output .= html_writer::tag(
+            'button',
             get_string('howitworksbutton', 'mod_collabmatch'),
             [
                 'type' => 'button',

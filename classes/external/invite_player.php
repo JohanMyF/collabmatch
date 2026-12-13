@@ -47,7 +47,6 @@ use stdClass;
  * @package mod_collabmatch
  */
 class invite_player extends external_api {
-
     /**
      * Parameters definition.
      *

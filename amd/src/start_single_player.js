@@ -54,7 +54,7 @@ define(['core/ajax', 'core/notification', 'core/str'], function(Ajax, Notificati
                     .then(function(response) {
                         if (response && response.success) {
                             window.location.reload();
-                            return;
+                            return null;
                         }
 
                         button.disabled = false;
@@ -63,9 +63,13 @@ define(['core/ajax', 'core/notification', 'core/str'], function(Ajax, Notificati
                             Str.get_string('pluginname', 'mod_collabmatch'),
                             Str.get_string('jssingleplayerstartfailed', 'mod_collabmatch'),
                             Str.get_string('ok', 'moodle')
-                        ]).then(function(strings) {
+                        ]);
+                    })
+                    .then(function(strings) {
+                        if (strings) {
                             Notification.alert(strings[0], strings[1], strings[2]);
-                        });
+                        }
+                        return null;
                     })
                     .catch(function(error) {
                         button.disabled = false;

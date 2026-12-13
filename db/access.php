@@ -26,9 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $capabilities = [
 
-    /**
-     * Add a new CollabMatch instance.
-     */
+    // Add a new CollabMatch instance.
     'mod/collabmatch:addinstance' => [
         'riskbitmask' => RISK_XSS,
 
@@ -43,9 +41,7 @@ $capabilities = [
         'clonepermissionsfrom' => 'moodle/course:manageactivities',
     ],
 
-    /**
-     * View the CollabMatch activity.
-     */
+    // View the CollabMatch activity.
     'mod/collabmatch:view' => [
         'captype' => 'read',
         'contextlevel' => CONTEXT_MODULE,
@@ -58,9 +54,7 @@ $capabilities = [
         ],
     ],
 
-    /**
-     * Play the game (submit moves, join games, take turns).
-     */
+    // Play the game (submit moves, join games, take turns).
     'mod/collabmatch:play' => [
         'riskbitmask' => RISK_SPAM,
 
@@ -75,9 +69,7 @@ $capabilities = [
         ],
     ],
 
-    /**
-     * Manage games (reset, override, inspect).
-     */
+    // Manage games (reset, override, inspect).
     'mod/collabmatch:manage' => [
         'riskbitmask' => RISK_DATALOSS,
 

@@ -44,7 +44,6 @@ use stdClass;
  * @package mod_collabmatch
  */
 class start_single_player extends external_api {
-
     /**
      * Parameters definition.
      *

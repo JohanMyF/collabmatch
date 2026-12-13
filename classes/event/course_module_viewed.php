@@ -16,8 +16,6 @@
 
 namespace mod_collabmatch\event;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Event fired when the CollabMatch activity is viewed.
  *
@@ -26,7 +24,6 @@ defined('MOODLE_INTERNAL') || die();
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class course_module_viewed extends \core\event\course_module_viewed {
-
     /**
      * Initialise event data.
      */
@@ -51,7 +48,8 @@ class course_module_viewed extends \core\event\course_module_viewed {
      * @return string
      */
     public function get_description(): string {
-        return "The user with id '{$this->userid}' viewed the CollabMatch activity with course module id '{$this->contextinstanceid}'.";
+        return "The user with id '{$this->userid}' viewed the CollabMatch activity " .
+            "with course module id '{$this->contextinstanceid}'.";
     }
 
     /**

@@ -22,8 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Execute collabmatch upgrade steps.
  *
@@ -36,7 +34,6 @@ function xmldb_collabmatch_upgrade($oldversion) {
     $dbman = $DB->get_manager();
 
     if ($oldversion < 2026031900) {
-
         $table = new xmldb_table('collabmatch_game');
 
         if (!$dbman->table_exists($table)) {

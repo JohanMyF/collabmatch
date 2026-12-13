@@ -43,7 +43,6 @@ use external_value;
  * @package mod_collabmatch
  */
 class expire_turn extends external_api {
-
     /**
      * Parameters definition.
      *

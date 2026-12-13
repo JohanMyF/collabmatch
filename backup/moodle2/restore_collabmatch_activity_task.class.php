@@ -33,7 +33,6 @@ require_once($CFG->dirroot . '/mod/collabmatch/backup/moodle2/restore_collabmatc
  * @package    mod_collabmatch
  */
 class restore_collabmatch_activity_task extends restore_activity_task {
-
     /**
      * Define any particular settings for this activity.
      */

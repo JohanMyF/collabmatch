@@ -25,7 +25,7 @@
 .collabmatch-min {
     max-width: 980px;
     margin: 0 auto;
-    
+
 }
 
 .collabmatch-topbar {
@@ -143,10 +143,10 @@
     font-size: 13px;
 }
 
-.collabmatch-select {
+select.custom-select.collabmatch-select {
     display: block;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: 100%;
+    max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
 }

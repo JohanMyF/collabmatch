@@ -27,13 +27,13 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/gradelib.php');
 
 /**
- * ============================================
- * FEATURE SUPPORT
- * ============================================
+ * Reports support for an activity feature.
+ *
+ * @param string $feature Moodle feature identifier.
+ * @return bool|null Support status or null for unknown features.
  */
 function collabmatch_supports($feature) {
     switch ($feature) {
-
         case FEATURE_MOD_INTRO:
         case FEATURE_SHOW_DESCRIPTION:
         case FEATURE_COMPLETION_TRACKS_VIEWS:
@@ -54,9 +54,11 @@ function collabmatch_supports($feature) {
 }
 
 /**
- * ============================================
- * ADD INSTANCE
- * ============================================
+ * Creates an activity and its grade item.
+ *
+ * @param stdClass $data Activity settings.
+ * @param mod_collabmatch_mod_form $mform Activity form.
+ * @return int New activity ID.
  */
 function collabmatch_add_instance($data, $mform) {
     global $DB;
@@ -81,9 +83,11 @@ function collabmatch_add_instance($data, $mform) {
 }
 
 /**
- * ============================================
- * UPDATE INSTANCE
- * ============================================
+ * Updates the activity settings and grades.
+ *
+ * @param stdClass $data Updated settings.
+ * @param mod_collabmatch_mod_form $mform Activity form.
+ * @return bool Whether the record was updated.
  */
 function collabmatch_update_instance($data, $mform) {
     global $DB;
@@ -133,9 +137,10 @@ function collabmatch_delete_game($gameid) {
 }
 
 /**
- * ============================================
- * DELETE INSTANCE (ACTIVITY)
- * ============================================
+ * Deletes the activity and its associated data.
+ *
+ * @param int $id Activity instance ID.
+ * @return bool Whether deletion succeeded.
  */
 function collabmatch_delete_instance($id) {
     global $DB;
@@ -162,9 +167,11 @@ function collabmatch_delete_instance($id) {
 }
 
 /**
- * ============================================
- * GRADE FUNCTIONS
- * ============================================
+ * Updates the grade item for the activity.
+ *
+ * @param stdClass $collabmatch Activity record.
+ * @param array|stdClass|null $grades Optional grade data.
+ * @return int Grade update status.
  */
 function collabmatch_grade_item_update($collabmatch, $grades = null) {
     $itemdetails = [
@@ -235,7 +242,7 @@ function collabmatch_count_total_pairs($collabmatch) {
             continue;
         }
 
-        list($item, $zone) = array_map('trim', explode('|', $line, 2));
+        [$item, $zone] = array_map('trim', explode('|', $line, 2));
         if ($item !== '' && $zone !== '') {
             $count++;
         }
@@ -272,7 +279,7 @@ function collabmatch_calculate_user_percentage($collabmatch, $userid) {
     }
 
     $gameids = array_keys($games);
-    list($insql, $params) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
+    [$insql, $params] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
 
     $sql = "SELECT gameid, COUNT(1) AS correctcount
               FROM {collabmatch_move}
@@ -376,8 +383,8 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
         return;
     }
 
-    list($gameinsql, $gameparams) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
-    list($userinsql, $userparams) = $DB->get_in_or_equal(array_values($userids), SQL_PARAMS_QM);
+    [$gameinsql, $gameparams] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
+    [$userinsql, $userparams] = $DB->get_in_or_equal(array_values($userids), SQL_PARAMS_QM);
 
     $sql = "SELECT userid, gameid, COUNT(1) AS correctcount
               FROM {collabmatch_move}

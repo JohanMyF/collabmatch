@@ -32,7 +32,6 @@ require_once($CFG->dirroot . '/mod/collabmatch/backup/moodle2/backup_collabmatch
  * @package    mod_collabmatch
  */
 class backup_collabmatch_activity_task extends backup_activity_task {
-
     /**
      * No special settings for now.
      */

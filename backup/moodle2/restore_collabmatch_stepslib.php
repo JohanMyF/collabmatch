@@ -22,15 +22,12 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Structure step to restore the CollabMatch activity.
  *
  * @package    mod_collabmatch
  */
 class restore_collabmatch_activity_structure_step extends restore_activity_structure_step {
-
     /**
      * Define the structure paths to process.
      *
