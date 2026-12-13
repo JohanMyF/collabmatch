@@ -146,4 +146,15 @@ jobs:
 
       - name: 11. PHPUnit functional testing
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: moodle-plugin-ci phpunit --fail-on-warning    
+        run: moodle-plugin-ci phpunit --fail-on-warning
+
+      - name: 12. Display detailed PHPUnit diagnostics
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          cd "$GITHUB_WORKSPACE/moodle"
+          vendor/bin/phpunit \
+            --configuration public/mod/collabmatch/phpunit.xml \
+            --display-notices \
+            --display-deprecations \
+            --display-phpunit-deprecations \
+            --display-warnings
