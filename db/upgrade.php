@@ -78,7 +78,7 @@ function xmldb_collabmatch_upgrade($oldversion) {
             $dbman->add_field($table, $field);
         }
 
-        $defaulttext = get_string('default_howitworks', 'mod_collabmatch');
+        $defaulttext = get_string('defaulthowitworkstext', 'mod_collabmatch');
 
         $recordset = $DB->get_recordset('collabmatch', null, '', 'id, howitworkstext');
         foreach ($recordset as $record) {
