@@ -94,5 +94,22 @@ function xmldb_collabmatch_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026041000, 'collabmatch');
     }
 
+    if ($oldversion < 2026121400) {
+        // Match the exact stored placeholder, even on case-insensitive databases.
+        $defaulttext = get_string('defaulthowitworkstext', 'mod_collabmatch');
+        $records = $DB->get_recordset('collabmatch', null, '', 'id, howitworkstext');
+        try {
+            foreach ($records as $record) {
+                if ($record->howitworkstext === '[[default_howitworks]]') {
+                    $DB->set_field('collabmatch', 'howitworkstext', $defaulttext, ['id' => $record->id]);
+                }
+            }
+        } finally {
+            $records->close();
+        }
+
+        upgrade_mod_savepoint(true, 2026121400, 'collabmatch');
+    }
+
     return true;
 }
