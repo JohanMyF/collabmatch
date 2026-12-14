@@ -270,7 +270,7 @@ $myturn = $currentgame
     && $currentgame->status === 'active'
     && (int)$currentgame->currentturn === $currentuserid;
 
-$defaultitem = !empty($remainingpairs) ? reset(array_keys($remainingpairs)) : '';
+$defaultitem = array_key_first($remainingpairs) ?? '';
 $defaultzone = !empty($zones) ? reset($zones) : '';
 
 echo $OUTPUT->header();
