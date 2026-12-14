@@ -256,18 +256,19 @@ class provider implements metadata_provider, request_provider {
             $activitymoves = $movesbyactivity[$collabmatchid] ?? [];
 
             $exportgames = [];
+            $you = get_string('privacy:you', 'mod_collabmatch');
             foreach ($activitygames as $game) {
+                // Only include the requesting user's role and their own last move.
+                $ownlastmove = (int)$game->lastplayer === (int)$userid;
                 $exportgames[] = (object) [
                     'id' => $game->id,
-                    'playera' => ($game->playera == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->playera,
-                    'playerb' => ($game->playerb == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->playerb,
-                    'currentturn' => ($game->currentturn == $userid)
-                        ? get_string('privacy:you', 'mod_collabmatch') : $game->currentturn,
+                    'playera' => (int)$game->playera === (int)$userid ? $you : null,
+                    'playerb' => (int)$game->playerb === (int)$userid ? $you : null,
+                    'currentturn' => (int)$game->currentturn === (int)$userid ? $you : null,
                     'status' => $game->status,
-                    'lastmove' => $game->lastmove,
-                    'lastplayer' => ($game->lastplayer == $userid)
-                        ? get_string('privacy:you', 'mod_collabmatch') : $game->lastplayer,
-                    'lastmovetime' => transform::datetime($game->lastmovetime),
+                    'lastmove' => $ownlastmove ? $game->lastmove : null,
+                    'lastplayer' => $ownlastmove ? $you : null,
+                    'lastmovetime' => $ownlastmove ? transform::datetime($game->lastmovetime) : null,
                     'timecreated' => transform::datetime($game->timecreated),
                     'timemodified' => transform::datetime($game->timemodified),
                 ];
@@ -294,7 +295,7 @@ class provider implements metadata_provider, request_provider {
                 get_string('privacy:collabmatchdata', 'mod_collabmatch'),
             ];
 
-            helper::export_context_files($context, 'mod_collabmatch', 'intro', 0, $subcontext);
+            helper::export_context_files($context, $contextlist->get_user());
             writer::with_context($context)->export_data($subcontext, $data);
         }
     }
@@ -447,7 +448,10 @@ class provider implements metadata_provider, request_provider {
                 $needsupdate = true;
             }
             if ((int)$game->lastplayer === $userid) {
+                // A stored timeout message may contain the departing player's full name.
                 $update->lastplayer = 0;
+                $update->lastmove = '';
+                $update->lastmovetime = 0;
                 $needsupdate = true;
             }
 
