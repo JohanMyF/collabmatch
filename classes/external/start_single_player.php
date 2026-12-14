@@ -76,7 +76,8 @@ class start_single_player extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
-
+        require_capability('mod/collabmatch:play', $context);
+        
         $existinggames = $DB->get_records_select(
             'collabmatch_game',
             'collabmatchid = ? AND playera = ? AND (playerb = 0 OR playerb IS NULL) AND status IN (?, ?, ?)',
