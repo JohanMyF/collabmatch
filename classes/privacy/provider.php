@@ -38,6 +38,7 @@ use core_privacy\local\metadata\provider as metadata_provider;
 use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\approved_userlist;
 use core_privacy\local\request\contextlist;
+use core_privacy\local\request\core_userlist_provider;
 use core_privacy\local\request\helper;
 use core_privacy\local\request\plugin\provider as request_provider;
 use core_privacy\local\request\transform;
@@ -49,7 +50,7 @@ use stdClass;
 /**
  * Privacy provider implementation for CollabMatch.
  */
-class provider implements metadata_provider, request_provider {
+class provider implements metadata_provider, request_provider, core_userlist_provider {
     /**
      * Describe the personal data stored by the plugin.
      *
