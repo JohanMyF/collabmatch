@@ -224,9 +224,11 @@ if (!$currentgame || $currentgame->status === 'finished') {
     );
 
     foreach ($onlineusers as $onlineuser) {
-        if (!isset($busyuserids[(int)$onlineuser->id]) &&
-                has_capability('mod/collabmatch:view', $context, $onlineuser->id) &&
-                has_capability('mod/collabmatch:play', $context, $onlineuser->id)) {
+        if (
+            !isset($busyuserids[(int)$onlineuser->id]) &&
+            has_capability('mod/collabmatch:view', $context, $onlineuser->id) &&
+            has_capability('mod/collabmatch:play', $context, $onlineuser->id)
+        ) {
             $availableusers[] = $onlineuser;
         }
     }

@@ -101,8 +101,10 @@ class invite_player extends external_api {
             throw new moodle_exception('inviteenotenrolled', 'mod_collabmatch');
         }
 
-        if (!has_capability('mod/collabmatch:view', $context, $inviteeuserid) ||
-                !has_capability('mod/collabmatch:play', $context, $inviteeuserid)) {
+        if (
+            !has_capability('mod/collabmatch:view', $context, $inviteeuserid) ||
+            !has_capability('mod/collabmatch:play', $context, $inviteeuserid)
+        ) {
             throw new moodle_exception('invalidinvitee', 'mod_collabmatch');
         }
 
