@@ -26,16 +26,15 @@ namespace mod_collabmatch\external;
 
 defined('MOODLE_INTERNAL') || die();
 
-require_once($CFG->libdir . '/externallib.php');
 require_once($CFG->libdir . '/messagelib.php');
 require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
 
 use context_module;
 use core_user;
-use external_api;
-use external_function_parameters;
-use external_single_structure;
-use external_value;
+use core_external\external_api;
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_value;
 use moodle_exception;
 use stdClass;
 
@@ -83,6 +82,7 @@ class invite_player extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
+        require_capability('mod/collabmatch:play', $context);
 
         $inviteeuserid = (int)$params['inviteeuserid'];
 
@@ -99,6 +99,11 @@ class invite_player extends external_api {
         $coursecontext = \context_course::instance($course->id);
         if (!is_enrolled($coursecontext, $inviteeuserid, '', true)) {
             throw new moodle_exception('inviteenotenrolled', 'mod_collabmatch');
+        }
+
+        if (!has_capability('mod/collabmatch:view', $context, $inviteeuserid) ||
+                !has_capability('mod/collabmatch:play', $context, $inviteeuserid)) {
+            throw new moodle_exception('invalidinvitee', 'mod_collabmatch');
         }
 
         // Prevent either learner from being tied up in another non-finished game for this activity.

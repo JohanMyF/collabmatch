@@ -55,6 +55,14 @@ $event->trigger();
 $completion = new completion_info($course);
 $completion->set_module_viewed($cm);
 
+// Keep the activity description accessible without offering gameplay controls.
+if (!has_capability('mod/collabmatch:play', $context)) {
+    echo $OUTPUT->header();
+    echo $OUTPUT->notification(get_string('viewonly', 'mod_collabmatch'), 'info');
+    echo $OUTPUT->footer();
+    exit;
+}
+
 $currentuserid = (int)$USER->id;
 
 /**
@@ -216,7 +224,9 @@ if (!$currentgame || $currentgame->status === 'finished') {
     );
 
     foreach ($onlineusers as $onlineuser) {
-        if (!isset($busyuserids[(int)$onlineuser->id])) {
+        if (!isset($busyuserids[(int)$onlineuser->id]) &&
+                has_capability('mod/collabmatch:view', $context, $onlineuser->id) &&
+                has_capability('mod/collabmatch:play', $context, $onlineuser->id)) {
             $availableusers[] = $onlineuser;
         }
     }

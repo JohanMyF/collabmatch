@@ -171,6 +171,7 @@ $string['turnalreadychanged'] = 'Turn already changed.';
 $string['turnexpiredmessage'] = '{$a} ran out of time. No point scored. Turn passed.';
 $string['value'] = 'Value';
 $string['versus'] = 'vs';
+$string['viewonly'] = 'You can view this activity, but you do not have permission to play.';
 $string['viewphpnointactions'] = 'This page is currently using the new compliant architecture. Some interactive actions may still be under construction.';
 $string['waiting'] = 'Waiting';
 $string['waitingmessage'] = 'Waiting for the other learner to complete the next move.';

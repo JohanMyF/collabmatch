@@ -83,6 +83,7 @@ class submit_move extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
+        require_capability('mod/collabmatch:play', $context);
 
         $item = trim($params['item']);
         $zone = trim($params['zone']);
