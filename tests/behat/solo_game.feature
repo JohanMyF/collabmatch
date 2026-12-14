@@ -17,18 +17,18 @@ Feature: Play a single-player Collaborative Match game
     And the following "activities" exist:
       | activity    | name          | course | idnumber | timerenabled |
       | collabmatch | Animal groups | C1     | cm1      | 0            |
-    And I am on "C1" course homepage logged in as "student1"
+    And I am on the "C1" "Course" page logged in as "student1"
     And I follow "Animal groups"
 
   Scenario Outline: Complete a solo round with <score> correct answers
     When I press "Start single-player game"
-    Then I should see "1. Choose a question"
-    When I select "Owl" from "collabmatch-item-select"
-    And I select "<answer>" from "collabmatch-zone-select"
+    And I should see "1. Choose a question"
+    And I set the field "collabmatch-item-select" to "Owl"
+    And I set the field "collabmatch-zone-select" to "<answer>"
     And I press "Submit move"
-    Then I should see "Owl -> <answer>"
-    When I select "Otter" from "collabmatch-item-select"
-    And I select "Mammal" from "collabmatch-zone-select"
+    And I should see "Owl -> <answer>"
+    And I set the field "collabmatch-item-select" to "Otter"
+    And I set the field "collabmatch-zone-select" to "Mammal"
     And I press "Submit move"
     Then I should see "Game Over! Your last score was <score> out of 2 correct."
     And I should not see "1. Choose a question"
