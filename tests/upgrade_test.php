@@ -166,4 +166,79 @@ final class upgrade_test extends \advanced_testcase {
         $this->assertSame($version, get_config('mod_collabmatch', 'version'));
         $this->assertEquals($before, $DB->get_record('collabmatch', ['id' => $source->id], '*', MUST_EXIST));
     }
+
+    /**
+     * Reconstruct the missing April fields in the isolated PHPUnit database.
+     */
+    public function test_add_missing_activity_fields(): void {
+        global $DB;
+
+        $this->preventResetByRollback();
+        $source = $this->prepare_activity();
+        $this->assertTrue(defined('PHPUNIT_TEST') && PHPUNIT_TEST);
+        $manager = $DB->get_manager();
+        $table = new \xmldb_table('collabmatch');
+        $fields = [
+            new \xmldb_field('timerenabled', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '1', 'passingpercentage'),
+            new \xmldb_field('timeseconds', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '60', 'timerenabled'),
+            new \xmldb_field('howitworkstext', XMLDB_TYPE_TEXT, null, null, null, null, null, 'timeseconds'),
+        ];
+        try {
+            foreach (array_reverse($fields) as $field) {
+                $manager->drop_field($table, $field);
+                $this->assertFalse($manager->field_exists($table, $field));
+            }
+            $this->run_upgrade(2026031900);
+            foreach ($fields as $field) {
+                $this->assertTrue($manager->field_exists($table, $field));
+            }
+            $after = $DB->get_record('collabmatch', ['id' => $source->id], '*', MUST_EXIST);
+            $this->assertEquals(1, $after->timerenabled);
+            $this->assertEquals(60, $after->timeseconds);
+            $this->assertSame(get_string('defaulthowitworkstext', 'mod_collabmatch'), $after->howitworkstext);
+            foreach (['id', 'course', 'name', 'matchpairs', 'targetzones', 'grade', 'passingpercentage'] as $name) {
+                $this->assertEquals($source->$name, $after->$name, $name);
+            }
+        } finally {
+            foreach ($fields as $field) {
+                if (!$manager->field_exists($table, $field)) {
+                    $manager->add_field($table, $field);
+                }
+            }
+        }
+    }
+
+    /**
+     * Repair a placeholder saved by the April release without changing other fields.
+     */
+    public function test_repair_saved_placeholder(): void {
+        global $DB;
+
+        $source = $this->prepare_activity();
+        $key = ['id' => $source->id];
+        $DB->set_field('collabmatch', 'howitworkstext', '[[default_howitworks]]', $key);
+        $this->run_upgrade(2026041700);
+        $source->howitworkstext = get_string('defaulthowitworkstext', 'mod_collabmatch');
+        $this->assertEquals($source, $DB->get_record('collabmatch', $key, '*', MUST_EXIST));
+    }
+
+    /**
+     * Preserve teacher text that mentions the placeholder and deliberate empty values.
+     */
+    public function test_repair_preserves_teacher_content(): void {
+        global $DB;
+
+        $source = $this->prepare_activity();
+        foreach (['Discuss [[default_howitworks]] with your partner.', '[[DEFAULT_HOWITWORKS]]', '', null] as $text) {
+            $copy = clone $source;
+            unset($copy->id);
+            $copy->howitworkstext = $text;
+            $DB->insert_record('collabmatch', $copy);
+        }
+        $key = ['course' => $source->course];
+        $before = $DB->get_records('collabmatch', $key, 'id');
+        $this->assertCount(5, $before);
+        $this->run_upgrade(2026041700);
+        $this->assertEquals($before, $DB->get_records('collabmatch', $key, 'id'));
+    }
 }
