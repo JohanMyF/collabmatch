@@ -50,7 +50,7 @@ use stdClass;
 /**
  * Privacy provider implementation for CollabMatch.
  */
-class provider implements metadata_provider, request_provider, core_userlist_provider {
+class provider implements core_userlist_provider, metadata_provider, request_provider {
     /**
      * Describe the personal data stored by the plugin.
      *
