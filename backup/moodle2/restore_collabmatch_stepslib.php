@@ -63,6 +63,6 @@ class restore_collabmatch_activity_structure_step extends restore_activity_struc
      * After execution.
      */
     protected function after_execute() {
-        // No related files restored yet.
+        $this->add_related_files('mod_collabmatch', 'intro', null);
     }
 }

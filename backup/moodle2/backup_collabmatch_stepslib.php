@@ -46,14 +46,16 @@ class backup_collabmatch_activity_structure_step extends backup_activity_structu
             'matchpairs',
             'grade',
             'passingpercentage',
+            'timerenabled',
+            'timeseconds',
+            'howitworkstext',
             'timecreated',
             'timemodified',
         ]);
 
         $collabmatch->set_source_table('collabmatch', ['id' => backup::VAR_ACTIVITYID]);
 
-        // Intro files are not annotated here yet.
-        // This keeps duplication safe for plain-text descriptions.
+        $collabmatch->annotate_files('mod_collabmatch', 'intro', null);
 
         return $this->prepare_activity_structure($collabmatch);
     }

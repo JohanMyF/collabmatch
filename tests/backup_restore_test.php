@@ -207,18 +207,24 @@ final class backup_restore_test extends \advanced_testcase {
         ]);
         $games = $DB->get_records('collabmatch_game');
         $moves = $DB->get_records('collabmatch_move');
+        // Set the pass mark through the gradebook, as instructed in the activity form.
         $original = $this->find_item($data->source);
+        $gradeitem = \grade_item::fetch(['id' => $original->id]);
+        $gradeitem->gradepass = 60;
+        $gradeitem->update('mod/collabmatch');
+        $original = $this->find_item($data->source);
+        $this->assertEquals(60, $original->gradepass, 'Source gradebook before backup');
         $copy = $this->copy_activity($data, $users);
         $this->assertEquals($games, $DB->get_records('collabmatch_game'));
         $this->assertEquals($moves, $DB->get_records('collabmatch_move'));
         $item = $this->find_item($copy);
         $this->assertNotEquals($original->id, $item->id);
         $this->assertEquals(80, $item->grademax);
-        $this->assertEquals(60, $item->gradepass);
         $grades = $DB->get_records_menu('grade_grades', ['itemid' => $item->id], '', 'userid, rawgrade');
         $sourcegrades = $DB->get_records_menu('grade_grades', ['itemid' => $original->id], '', 'userid, rawgrade');
         $this->assertEquals($scores, $sourcegrades);
         $this->assertEquals($users ? $scores : [], $grades);
+        $this->assertEquals(60, $item->gradepass, 'Restored gradebook after duplication');
     }
 
     /**
