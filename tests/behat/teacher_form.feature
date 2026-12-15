@@ -1,5 +1,5 @@
 @mod @mod_collabmatch @javascript
-Feature: Configure Collaborative Match as an editing teacher
+Feature: Minerva 127 - Configure Collaborative Match as an editing teacher
   As a teacher
   I want feedback on invalid settings before saving
   So that learners receive a playable activity
@@ -20,6 +20,8 @@ Feature: Configure Collaborative Match as an editing teacher
     And I turn editing mode on
     And I add a "Collaborative Match" to section "1" using the activity chooser
     And I set the field "id_name" to "Wildlife challenge"
+    And I expand all fieldsets
+    And I should see "Target zones"
     And I set the field "id_targetzones" to "Mammal"
     And I set the field "id_matchpairs" to "Zebra|Mammal"
 
