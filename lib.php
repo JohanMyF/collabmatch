@@ -386,7 +386,7 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
     [$gameinsql, $gameparams] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
     [$userinsql, $userparams] = $DB->get_in_or_equal(array_values($userids), SQL_PARAMS_QM);
 
-    $sql = "SELECT userid, gameid, COUNT(1) AS correctcount
+    $sql = "SELECT MIN(id) AS attemptkey, userid, gameid, COUNT(1) AS correctcount
               FROM {collabmatch_move}
              WHERE gameid $gameinsql
                AND userid $userinsql
