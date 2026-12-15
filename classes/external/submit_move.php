@@ -92,70 +92,10 @@ class submit_move extends external_api {
             throw new moodle_exception('invalidparameter', 'error');
         }
 
-        $games = $DB->get_records_select(
-            'collabmatch_game',
-            'collabmatchid = ? AND (playera = ? OR playerb = ?) AND status = ?',
-            [$collabmatch->id, $USER->id, $USER->id, 'active'],
-            'id DESC',
-            '*',
-            0,
-            1
-        );
-
-        $game = $games ? reset($games) : false;
-
-        if (!$game) {
-            throw new moodle_exception('nogame', 'mod_collabmatch');
-        }
-
-        if ((int)$game->currentturn !== (int)$USER->id) {
-            throw new moodle_exception('notyourturn', 'mod_collabmatch');
-        }
-
-        $zones = [];
-        if (!empty($collabmatch->targetzones)) {
-            $zonelines = preg_split('/\r\n|\r|\n/', $collabmatch->targetzones);
-            foreach ($zonelines as $line) {
-                $line = trim($line);
-                if ($line !== '') {
-                    $zones[$line] = true;
-                }
-            }
-        }
-
-        $pairs = [];
-        if (!empty($collabmatch->matchpairs)) {
-            $pairlines = preg_split('/\r\n|\r|\n/', $collabmatch->matchpairs);
-            foreach ($pairlines as $line) {
-                $line = trim($line);
-                if ($line === '' || substr_count($line, '|') !== 1) {
-                    continue;
-                }
-
-                [$pairitem, $pairzone] = array_map('trim', explode('|', $line, 2));
-                if ($pairitem !== '' && $pairzone !== '') {
-                    $pairs[$pairitem] = $pairzone;
-                }
-            }
-        }
-
-        if (!array_key_exists($item, $pairs)) {
-            throw new moodle_exception('invaliditem', 'mod_collabmatch');
-        }
-
-        if (!array_key_exists($zone, $zones)) {
-            throw new moodle_exception('invalidzone', 'mod_collabmatch');
-        }
-
-        $existingmoves = $DB->get_records('collabmatch_move', ['gameid' => $game->id], 'id ASC', 'id, choice');
-        foreach ($existingmoves as $existingmove) {
-            if (!empty($existingmove->choice) && strpos($existingmove->choice, '->') !== false) {
-                [$useditem] = array_map('trim', explode('->', $existingmove->choice, 2));
-                if ($useditem === $item) {
-                    throw new moodle_exception('itemalreadyused', 'mod_collabmatch');
-                }
-            }
-        }
+        $game = self::require_turn($collabmatch->id, $USER->id);
+        $zones = self::parse_zones($collabmatch->targetzones);
+        $pairs = self::parse_pairs($collabmatch->matchpairs);
+        $useditems = self::check_choice($game->id, $item, $zone, $pairs, $zones);
 
         $correct = ((string)$pairs[$item] === (string)$zone) ? 1 : 0;
 
@@ -173,35 +113,11 @@ class submit_move extends external_api {
         $game->lastplayer = $USER->id;
         $game->lastmovetime = $move->timecreated;
 
-        if (!empty($game->playerb)) {
-            if ((int)$USER->id === (int)$game->playera) {
-                $game->currentturn = (int)$game->playerb;
-            } else if ((int)$USER->id === (int)$game->playerb) {
-                $game->currentturn = (int)$game->playera;
-            }
-        } else {
-            $game->currentturn = (int)$USER->id;
-        }
-
+        self::advance_turn($game, $USER->id);
         $game->timemodified = time();
 
-        $useditems = [];
-        foreach ($existingmoves as $existingmove) {
-            if (!empty($existingmove->choice) && strpos($existingmove->choice, '->') !== false) {
-                [$useditem] = array_map('trim', explode('->', $existingmove->choice, 2));
-                if ($useditem !== '') {
-                    $useditems[$useditem] = true;
-                }
-            }
-        }
         $useditems[$item] = true;
-
-        $remainingcount = 0;
-        foreach ($pairs as $pairitem => $pairzone) {
-            if (!isset($useditems[$pairitem])) {
-                $remainingcount++;
-            }
-        }
+        $remainingcount = count(array_diff_key($pairs, $useditems));
 
         if ($remainingcount === 0) {
             $game->status = 'finished';
@@ -225,6 +141,142 @@ class submit_move extends external_api {
             'remainingcount' => (int)$remainingcount,
             'message' => get_string('movesubmittedsuccessfully', 'mod_collabmatch'),
         ];
+    }
+
+    /**
+     * Find the player's latest active game and verify the turn.
+     *
+     * @param int $activityid Activity instance ID.
+     * @param int $userid Current player ID.
+     * @return stdClass Active game.
+     */
+    private static function require_turn(int $activityid, int $userid): stdClass {
+        global $DB;
+
+        $games = $DB->get_records_select(
+            'collabmatch_game',
+            'collabmatchid = ? AND (playera = ? OR playerb = ?) AND status = ?',
+            [$activityid, $userid, $userid, 'active'],
+            'id DESC',
+            '*',
+            0,
+            1
+        );
+
+        $game = $games ? reset($games) : false;
+
+        if (!$game) {
+            throw new moodle_exception('nogame', 'mod_collabmatch');
+        }
+
+        if ((int)$game->currentturn !== (int)$userid) {
+            throw new moodle_exception('notyourturn', 'mod_collabmatch');
+        }
+
+        return $game;
+    }
+
+    /**
+     * Index the allowed answers by their trimmed text.
+     *
+     * @param string|null $text Configured answer lines.
+     * @return array Set of available answers.
+     */
+    private static function parse_zones(?string $text): array {
+        $zones = [];
+        if (!empty($text)) {
+            $zonelines = preg_split('/\r\n|\r|\n/', $text);
+            foreach ($zonelines as $line) {
+                $line = trim($line);
+                if ($line !== '') {
+                    $zones[$line] = true;
+                }
+            }
+        }
+
+        return $zones;
+    }
+
+    /**
+     * Build the answer key from complete pairs.
+     *
+     * @param string|null $text Configured matching pairs.
+     * @return array Correct answer for each question.
+     */
+    private static function parse_pairs(?string $text): array {
+        $pairs = [];
+        if (!empty($text)) {
+            $pairlines = preg_split('/\r\n|\r|\n/', $text);
+            foreach ($pairlines as $line) {
+                $line = trim($line);
+                if ($line === '' || substr_count($line, '|') !== 1) {
+                    continue;
+                }
+
+                [$pairitem, $pairzone] = array_map('trim', explode('|', $line, 2));
+                if ($pairitem !== '' && $pairzone !== '') {
+                    $pairs[$pairitem] = $pairzone;
+                }
+            }
+        }
+
+        return $pairs;
+    }
+
+    /**
+     * Check the selection and collect previously used questions in one pass.
+     *
+     * @param int $gameid Game ID.
+     * @param string $item Selected question.
+     * @param string $zone Selected answer.
+     * @param array $pairs Answer key.
+     * @param array $zones Allowed answers.
+     * @return array Set of questions already played.
+     */
+    private static function check_choice(int $gameid, string $item, string $zone, array $pairs, array $zones): array {
+        global $DB;
+
+        if (!array_key_exists($item, $pairs)) {
+            throw new moodle_exception('invaliditem', 'mod_collabmatch');
+        }
+
+        if (!array_key_exists($zone, $zones)) {
+            throw new moodle_exception('invalidzone', 'mod_collabmatch');
+        }
+
+        $existingmoves = $DB->get_records('collabmatch_move', ['gameid' => $gameid], 'id ASC', 'id, choice');
+        $useditems = [];
+        foreach ($existingmoves as $existingmove) {
+            if (!empty($existingmove->choice) && strpos($existingmove->choice, '->') !== false) {
+                [$useditem] = array_map('trim', explode('->', $existingmove->choice, 2));
+                if ($useditem !== '') {
+                    $useditems[$useditem] = true;
+                }
+            }
+        }
+        if (isset($useditems[$item])) {
+            throw new moodle_exception('itemalreadyused', 'mod_collabmatch');
+        }
+
+        return $useditems;
+    }
+
+    /**
+     * Hand over to the partner or retain the turn in a solo game.
+     *
+     * @param stdClass $game Game to update.
+     * @param int $userid Player who just moved.
+     */
+    private static function advance_turn(stdClass $game, int $userid): void {
+        if (!empty($game->playerb)) {
+            if ((int)$userid === (int)$game->playera) {
+                $game->currentturn = (int)$game->playerb;
+            } else if ((int)$userid === (int)$game->playerb) {
+                $game->currentturn = (int)$game->playera;
+            }
+        } else {
+            $game->currentturn = (int)$userid;
+        }
     }
 
     /**
