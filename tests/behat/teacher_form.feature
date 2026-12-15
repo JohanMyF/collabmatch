@@ -1,5 +1,5 @@
 @mod @mod_collabmatch @javascript
-Feature: Minerva 127 - Configure Collaborative Match as an editing teacher
+Feature: Minerva 128 - Configure Collaborative Match as an editing teacher
   As a teacher
   I want feedback on invalid settings before saving
   So that learners receive a playable activity
@@ -54,8 +54,8 @@ Feature: Minerva 127 - Configure Collaborative Match as an editing teacher
     And I press "Save and return to course"
     Then I should see "<message>"
     And I set the field "id_timeseconds" to "<valid>"
-    And I press "Save and return to course"
-    And I follow "Wildlife challenge"
+    And I press "Save and display"
+    And I should see "Wildlife challenge"
     And I should see "Start single-player game"
 
     Examples:
