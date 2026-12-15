@@ -31,6 +31,8 @@
 function xmldb_collabmatch_upgrade($oldversion) {
     global $DB;
 
+    require_once(__DIR__ . '/upgradelib.php');
+
     $dbman = $DB->get_manager();
 
     if ($oldversion < 2026031900) {
@@ -78,35 +80,13 @@ function xmldb_collabmatch_upgrade($oldversion) {
             $dbman->add_field($table, $field);
         }
 
-        $defaulttext = get_string('defaulthowitworkstext', 'mod_collabmatch');
-
-        $recordset = $DB->get_recordset('collabmatch', null, '', 'id, howitworkstext');
-        foreach ($recordset as $record) {
-            if (!isset($record->howitworkstext) || trim((string)$record->howitworkstext) === '') {
-                $updaterecord = new stdClass();
-                $updaterecord->id = $record->id;
-                $updaterecord->howitworkstext = $defaulttext;
-                $DB->update_record('collabmatch', $updaterecord);
-            }
-        }
-        $recordset->close();
+        collabmatch_upgrade_fill_missing_instructions();
 
         upgrade_mod_savepoint(true, 2026041000, 'collabmatch');
     }
 
     if ($oldversion < 2026121400) {
-        // Match the exact stored placeholder, even on case-insensitive databases.
-        $defaulttext = get_string('defaulthowitworkstext', 'mod_collabmatch');
-        $records = $DB->get_recordset('collabmatch', null, '', 'id, howitworkstext');
-        try {
-            foreach ($records as $record) {
-                if ($record->howitworkstext === '[[default_howitworks]]') {
-                    $DB->set_field('collabmatch', 'howitworkstext', $defaulttext, ['id' => $record->id]);
-                }
-            }
-        } finally {
-            $records->close();
-        }
+        collabmatch_upgrade_repair_instruction_placeholder();
 
         upgrade_mod_savepoint(true, 2026121400, 'collabmatch');
     }
