@@ -319,8 +319,6 @@ function collabmatch_calculate_user_percentage($collabmatch, $userid) {
  * @return void
  */
 function collabmatch_update_grades($collabmatch, $userid = 0) {
-    global $DB;
-
     $grades = [];
     $grademax = isset($collabmatch->grade) ? (float)$collabmatch->grade : 100.0;
 
@@ -338,6 +336,26 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
         return;
     }
 
+    $bestpercentages = collabmatch_best_percentages($collabmatch);
+    foreach ($bestpercentages as $uid => $percentage) {
+        $grades[$uid] = (object)[
+            'userid' => $uid,
+            'rawgrade' => round(($percentage / 100) * $grademax, 2),
+        ];
+    }
+
+    collabmatch_grade_item_update($collabmatch, $grades ? $grades : null);
+}
+
+/**
+ * Calculate the best percentage for every participant in a finished game.
+ *
+ * @param stdClass $collabmatch Activity instance.
+ * @return array Best percentages keyed by learner ID, including zero scores.
+ */
+function collabmatch_best_percentages($collabmatch): array {
+    global $DB;
+
     $games = $DB->get_records(
         'collabmatch_game',
         ['collabmatchid' => $collabmatch->id, 'status' => 'finished'],
@@ -346,45 +364,23 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
     );
 
     if (!$games) {
-        collabmatch_grade_item_update($collabmatch, null);
-        return;
+        return [];
     }
 
     $totalpairs = collabmatch_count_total_pairs($collabmatch);
     if ($totalpairs <= 0) {
-        collabmatch_grade_item_update($collabmatch, null);
-        return;
+        return [];
     }
 
-    $userids = [];
-    $bestpercentages = [];
-    $gameids = [];
-
-    foreach ($games as $game) {
-        $gameids[] = (int)$game->id;
-
-        if (!empty($game->playera)) {
-            $userids[(int)$game->playera] = (int)$game->playera;
-            if (!array_key_exists((int)$game->playera, $bestpercentages)) {
-                $bestpercentages[(int)$game->playera] = 0.0;
-            }
-        }
-
-        if (!empty($game->playerb)) {
-            $userids[(int)$game->playerb] = (int)$game->playerb;
-            if (!array_key_exists((int)$game->playerb, $bestpercentages)) {
-                $bestpercentages[(int)$game->playerb] = 0.0;
-            }
-        }
+    $bestpercentages = collabmatch_initial_scores($games);
+    if (!$bestpercentages) {
+        return [];
     }
 
-    if (!$userids || !$gameids) {
-        collabmatch_grade_item_update($collabmatch, null);
-        return;
-    }
-
+    $gameids = array_keys($games);
+    $userids = array_keys($bestpercentages);
     [$gameinsql, $gameparams] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
-    [$userinsql, $userparams] = $DB->get_in_or_equal(array_values($userids), SQL_PARAMS_QM);
+    [$userinsql, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_QM);
 
     $sql = "SELECT MIN(id) AS attemptkey, userid, gameid, COUNT(1) AS correctcount
               FROM {collabmatch_move}
@@ -405,12 +401,24 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
         }
     }
 
-    foreach ($bestpercentages as $uid => $percentage) {
-        $grades[$uid] = (object)[
-            'userid' => $uid,
-            'rawgrade' => round(($percentage / 100) * $grademax, 2),
-        ];
+    return $bestpercentages;
+}
+
+/**
+ * Start each participant at zero so learners with no correct moves receive a grade.
+ *
+ * @param array $games Finished games in this activity.
+ * @return array Zero scores keyed by learner ID.
+ */
+function collabmatch_initial_scores(array $games): array {
+    $scores = [];
+    foreach ($games as $game) {
+        foreach ([$game->playera, $game->playerb] as $playerid) {
+            if (!empty($playerid)) {
+                $scores[(int)$playerid] = 0.0;
+            }
+        }
     }
 
-    collabmatch_grade_item_update($collabmatch, $grades ? $grades : null);
+    return $scores;
 }
