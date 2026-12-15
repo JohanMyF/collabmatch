@@ -1,7 +1,7 @@
 name: CollabMatch live multiplayer
 on:
   push:
-    branches: [behat-testing, refactoring]
+    branches: [behat-testing, refactoring, accessibility-testing]
   workflow_dispatch:
 
 permissions:
@@ -47,7 +47,7 @@ jobs:
           node-version: '22'
       - name: Install the two browser engines
         run: |
-          npm install --no-audit --no-fund playwright@1.56.1
+          npm install --no-audit --no-fund playwright@1.56.1 axe-core@4.10.3
           npx playwright install --with-deps chromium firefox
       - name: Set and verify UTF-8 on the disposable Moodle database
         env:
@@ -241,6 +241,92 @@ jobs:
               const data = await response.json();
               assert.ok(data.some(row => !row.error && row.data && 'hasgame' in row.data), 'State polling failed');
           }
+          const results = [], keys = [], problems = [];
+          const axe = require('axe-core');
+          const scope = '.collabmatch-min';
+          const tags = ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'];
+          async function scan(stage, name, page) {
+              const label = stage + ' / ' + name;
+              try {
+                  await page.locator(scope).waitFor({state:'visible'});
+                  await page.addScriptTag({content: axe.source});
+                  const data = await page.evaluate(async ({scope,tags}) => {
+                      const root = document.querySelector(scope);
+                      if (!root) throw Error('Missing activity region');
+                      const focus = document.activeElement;
+                      const report = await window.axe.run(root, {
+                          runOnly: {type:'tag', values:tags}, resultTypes:['violations','incomplete']
+                      });
+                      return {browser:navigator.userAgent, focus:focus.tagName + '#' + focus.id,
+                          passedRules: report.passes.length, violations:report.violations, review:report.incomplete};
+                  }, {scope,tags});
+                  results.push({label,...data});
+                  log(label + ': axe flagged ' + data.violations.length + ' rules, manual review ' + data.review.length);
+              } catch (err) {
+                  problems.push(label + ' scan failed: ' + err.message);
+              }
+          }
+          async function reach(page, selector, label) {
+              const target = page.locator(selector);
+              await target.waitFor({state:'visible',timeout:8000});
+              for (let n=1;n<=80;n++) {
+                  await page.keyboard.press('Tab');
+                  if (await target.evaluate(el => el === document.activeElement)) {
+                      keys.push(label + ' reached with Tab (' + n + ' presses)');
+                      await page.screenshot({path:'evidence/focus-' + label + '.png'});
+                      return;
+                  }
+              }
+              throw Error('Tab did not reach ' + label + ' within 80 presses');
+          }
+          async function keyboardAction(page, selector, label, fallback, choose) {
+              try {
+                  await reach(page,selector,label);
+                  if (choose) {
+                      const control = page.locator(selector);
+                      const index = await control.evaluate((el,value) =>
+                          Array.from(el.options).findIndex(option => option.label === value),choose);
+                      assert.ok(index >= 0, 'Option missing');
+                      await page.keyboard.press('Home');
+                      for (let i=0;i<index;i++) await page.keyboard.press('ArrowDown');
+                      assert.equal(await control.inputValue(),choose);
+                  } else {
+                      await page.keyboard.press('Enter');
+                  }
+                  keys.push(label + (choose ? ' selected ' + choose : ' activated with Enter'));
+              } catch (err) {
+                  problems.push(label + ': ' + err.message + ' (used original interaction to continue)');
+                  await fallback();
+              }
+          }
+          function report() {
+              const flags = results.reduce((n,r)=>n+r.violations.length,0);
+              const summary = ['# CollabMatch accessibility review', '',
+                  'Commit ' + process.env.GITHUB_SHA + ' · axe-core ' + axe.version,
+                  'Untimed two-player game | Chromium and Firefox | Activity region only',
+                  '', 'Screens scanned: ' + results.length + '/10. Flagged rule occurrences: ' + flags +
+                  '. Test or keyboard problems: ' + problems.length + '.',
+                  '', '| Stage and player | Rules flagged | Review manually | Focus before scan |',
+                  '|---|---:|---:|---|',
+                  ...results.map(r=>'| '+r.label+' | '+r.violations.length+' | '+r.review.length+' | '+r.focus+' |'),
+                  '', '## Keyboard checks', ...keys.map(k=>'- '+k),
+                  '', '## Problems', ...problems.map(p=>'- '+p.slice(0,300)),
+                  '', '## Rule details'];
+              for (const r of results) for (const [kind,list] of [['Flagged',r.violations],['Review',r.review]]) {
+                  for (const issue of list) summary.push('- '+r.label+' · '+kind+' · ['+issue.id+']('+issue.helpUrl+') '+issue.help+' ('+issue.nodes.length+' elements)');
+              }
+              summary.push('', 'A rule can recur across screens. Review incomplete checks and focus screenshots manually.',
+                  'Check screen reader announcements after reloads, help reading time, timed turns, zoom and teacher forms separately. This report cannot certify compliance.');
+              const md = summary.join('\n')+'\n';
+              fs.writeFileSync('evidence/accessibility.md',md);
+              fs.writeFileSync('evidence/accessibility.json',JSON.stringify({commit:process.env.GITHUB_SHA,axe:axe.version,tags,scope,results,keys,problems},null,2));
+              if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+              if (flags || problems.length || results.length!==10) {
+                  log('Accessibility review required. See accessibility.md and accessibility.json.');
+                  process.exitCode=1;
+              }
+          }
+
           async function photos(stage) {
               const shots = await Promise.allSettled(pages.map(async ([name, page]) => {
                   const path = 'evidence/' + stage + '-' + name + '.png';
@@ -250,6 +336,9 @@ jobs:
               }));
               const failed = shots.filter(result => result.status === 'rejected');
               log(stage + ': saved ' + (shots.length - failed.length) + ' of ' + shots.length + ' open screens.');
+              if (stage !== 'failure') {
+                  for (const [name,page] of pages) await scan(stage,name,page);
+              }
               if (failed.length) throw failed[0].reason;
           }
           async function turn(active, waiting) {
@@ -260,9 +349,12 @@ jobs:
               await Promise.all([ready(active), ready(waiting)]);
           }
           async function move(page, animal, group) {
-              await page.locator('#collabmatch-item-select').selectOption({label: animal});
-              await page.locator('#collabmatch-zone-select').selectOption({label: group});
-              await button(page, 'Submit move').click();
+              const who = animal === 'Owl' ? 'Charlie' : 'Johnny';
+              for (const [key,value] of [['item',animal],['zone',group]]) {
+                  const sel = '#collabmatch-' + key + '-select';
+                  await keyboardAction(page, sel, who+'-'+key, () => page.locator(sel).selectOption({label:value}), value);
+              }
+              await keyboardAction(page, '.collabmatch-submit-btn', who+'-submit', () => button(page, 'Submit move').click());
           }
           async function run() {
               const c = await login(chromium, 'charlie');
@@ -275,14 +367,14 @@ jobs:
               await ready(c);
               await photos('01-ready');
               log('Charlie invites Johnny. Waiting for the invitation in Firefox.');
-              await button(c, 'Invite').click();
+              await keyboardAction(c, '[data-invite-userid]', 'Charlie-invite', () => button(c, 'Invite').click());
               await see(c, 'Game progress');
               await see(j, 'Pending invitations');
               await button(j, 'Join game').waitFor();
               await Promise.all([ready(c), ready(j)]);
               await photos('02-invited');
               log('Johnny joins. Waiting for the first turn in Chromium.');
-              await button(j, 'Join game').click();
+              await keyboardAction(j, '[data-join-gameid]', 'Johnny-join', () => button(j, 'Join game').click());
               await turn(c, j);
               await photos('03-charlie-turn');
               log('Charlie plays Owl -> Bird. Waiting for the move in Firefox.');
@@ -305,10 +397,12 @@ jobs:
               log('FAIL: ' + error.message);
               await photos('failure').catch(e => log('Screenshot error: ' + e.message));
           }).finally(async () => {
+              report();
               await Promise.allSettled(engines.map(b => b.close()));
           });
           JS
           if ! node live.cjs; then
+            if grep -q "^PASS:" evidence/run.txt; then exit 1; fi
             cat > reason.php <<'PHP'
           <?php
           define('CLI_SCRIPT', true);
@@ -344,4 +438,4 @@ jobs:
           name: Charlie-and-Johnny
           path: evidence/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30

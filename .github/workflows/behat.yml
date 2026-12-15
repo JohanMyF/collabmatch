@@ -2,7 +2,7 @@ name: CollabMatch browser tests
 
 on:
   push:
-    branches: [behat-testing, refactoring]
+    branches: [behat-testing, refactoring, accessibility-testing]
   workflow_dispatch:
 
 permissions:
