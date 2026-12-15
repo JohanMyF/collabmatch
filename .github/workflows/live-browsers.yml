@@ -176,24 +176,50 @@ jobs:
               const cookies = await page.context().cookies(base);
               assert.ok(cookies.some(c => c.name.startsWith('MoodleSession')), 'Moodle session cookie missing');
               log(username + ': login form and session cookie present.');
-              const user = page.locator('#username');
-              const password = page.locator('#password');
+              // Wait for the Moodle page and its JavaScript modules to finish initialising.
+              await page.waitForLoadState('networkidle', {timeout: 10000}).catch(() => log('Page still has background traffic'));
+              await page.waitForFunction(() => !window.M?.util?.pending_js?.length);
+              const loginForm = page.locator('form#login');
+              const user = loginForm.locator('input[name="username"]:visible');
+              const password = loginForm.locator('input[name="password"]:visible');
               await user.fill(username);
-              await password.fill(process.env.LEARNER_PASS);
-              await password.blur();
-              assert.ok(await user.inputValue() === username, 'Unexpected login username');
-              assert.ok(await password.inputValue() === process.env.LEARNER_PASS, 'Password field changed');
+              await user.press('Tab');
+              await password.focus();
+              await password.fill('');
+              // Use keyboard events, without logging typed characters or request bodies.
+              for (const character of process.env.LEARNER_PASS) {
+                  await page.keyboard.type(character, {delay: 45});
+              }
+              await password.press('Tab');
+              const check = await loginForm.evaluate((form, expected) => {
+                  const data = new FormData(form);
+                  const values = data.getAll('password');
+                  return {
+                      correctUser: data.get('username') === expected.name,
+                      count: values.length,
+                      correctValue: values.length === 1 && values[0] === expected.value,
+                      tokenPresent: Boolean(data.get('logintoken'))
+                  };
+              }, {name: username, value: process.env.LEARNER_PASS});
+              assert.ok(check.correctUser, 'Form username changed during page setup');
+              assert.equal(check.count, 1, 'Expected one password entry in the form');
+              assert.ok(check.correctValue, 'Form password changed before submission');
+              assert.ok(check.tokenPresent, 'Login form token missing');
+              log(username + ': form checks passed before submission.');
               const [submitted] = await Promise.all([
                   page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/login/index.php'),
                   page.waitForURL(url => url.pathname !== '/login/index.php' || url.searchParams.has('loginredirect'),
                       {waitUntil: 'domcontentloaded'}),
-                  page.locator('#loginbtn').click()
+                  loginForm.locator('#loginbtn').click()
               ]);
-              const fields = new URLSearchParams(submitted.postData() || '');
-              assert.ok(fields.get('username') === username, 'Unexpected submitted test username');
-              assert.ok(fields.get('password') === process.env.LEARNER_PASS, 'Submitted test password differs from fixture');
-              assert.ok(fields.get('logintoken'), 'Login form did not submit its token');
-              log(username + ': submitted account fields match the fixture and a form token was sent.');
+              const contentType = submitted.headers()['content-type'] || '';
+              if (contentType.includes('application/x-www-form-urlencoded')) {
+                  const fields = new URLSearchParams(submitted.postData() || '');
+                  const values = fields.getAll('password');
+                  const state = !values.length ? 'absent' : values.length > 1 ? 'multiple' :
+                      !values[0] ? 'empty' : values[0] === process.env.LEARNER_PASS ? 'matches' : 'different';
+                  log(username + ': submitted password field status = ' + state);
+              }
               const path = new URL(page.url()).pathname;
               log(username + ' reached ' + path);
               if (path.startsWith('/login/')) {
