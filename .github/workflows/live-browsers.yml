@@ -1,0 +1,223 @@
+name: CollabMatch live multiplayer
+on:
+  push:
+    branches: [behat-testing]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Charlie in Chromium and Johnny in Firefox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: testroot
+          MARIADB_DATABASE: moodle
+          MARIADB_USER: moodle
+          MARIADB_PASSWORD: disposable
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: moodle/moodle
+          ref: MOODLE_502_STABLE
+          path: moodle
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, dom, gd, iconv, intl, mbstring, mysqli, simplexml, soap, sodium, xml, xmlreader, xmlwriter, zip, exif
+          ini-values: max_input_vars=5000, memory_limit=512M
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the two browser engines
+        run: |
+          npm install --no-audit --no-fund playwright@1.56.1
+          npx playwright install --with-deps chromium firefox
+      - name: Install an isolated Moodle 5.2 site with this plugin
+        working-directory: moodle
+        run: |
+          mkdir -p public/mod/collabmatch
+          rsync -a --exclude='.git' --exclude='.github' ../plugin/ public/mod/collabmatch/
+          composer install --no-dev --no-interaction --prefer-dist --no-progress
+          installer=admin/cli/install.php
+          if [ ! -f "$installer" ]; then installer=public/admin/cli/install.php; fi
+          php "$installer" --non-interactive --agree-license --lang=en \
+            --wwwroot=http://127.0.0.1:8090 --dataroot="$RUNNER_TEMP/site-data" \
+            --dbtype=mariadb --dbhost=127.0.0.1 --dbname=moodle --dbuser=moodle --dbpass=disposable \
+            --fullname="CollabMatch laboratory" --shortname=Lab --adminuser=admin \
+            --adminpass="Aa1!$(openssl rand -hex 18)" --adminemail=admin@example.com
+      - name: Prepare two enrolled learners and one untimed activity
+        run: |
+          pass="Aa1!$(openssl rand -hex 15)"
+          echo "::add-mask::$pass"
+          echo "LEARNER_PASS=$pass" >> "$GITHUB_ENV"
+          export LEARNER_PASS="$pass"
+          cat > fixture.php <<'PHP'
+          <?php
+          define('CLI_SCRIPT', true);
+          require __DIR__ . '/moodle/public/config.php';
+          require_once($CFG->dirroot . '/course/lib.php');
+          require_once($CFG->dirroot . '/course/modlib.php');
+          require_once($CFG->dirroot . '/user/lib.php');
+          \core\session\manager::set_user(get_admin());
+          set_config('enabled', 0, 'tool_usertours');
+          set_config('noemailever', 1);
+          $course = create_course((object)[
+              'fullname' => 'Animal science', 'shortname' => 'C1', 'category' => 1,
+              'visible' => 1, 'format' => 'topics',
+          ]);
+          $manual = enrol_get_plugin('manual');
+          $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+          $role = $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+          foreach (['charlie' => 'Brown', 'johnny' => 'Bravo'] as $name => $surname) {
+              $id = user_create_user((object)[
+                  'username' => $name, 'firstname' => ucfirst($name), 'lastname' => $surname,
+                  'email' => $name . '@example.com', 'confirmed' => 1, 'auth' => 'manual',
+                  'mnethostid' => $CFG->mnet_localhost_id, 'password' => getenv('LEARNER_PASS'),
+              ]);
+              $manual->enrol_user($instance, $id, $role);
+          }
+          $cm = add_moduleinfo((object)[
+              'course' => $course->id, 'modulename' => 'collabmatch',
+              'module' => $DB->get_field('modules', 'id', ['name' => 'collabmatch'], MUST_EXIST),
+              'section' => 0, 'visible' => 1, 'groupmode' => 0, 'groupingid' => 0,
+              'name' => 'Animal groups', 'intro' => 'Take turns.', 'introformat' => FORMAT_HTML,
+              'prompttext' => 'Match each animal to its group.', 'targetzones' => "Bird\nMammal",
+              'matchpairs' => "Owl|Bird\nOtter|Mammal", 'grade' => 100, 'passingpercentage' => 50,
+              'howitworkstext' => 'Take turns.', 'timerenabled' => 0, 'timeseconds' => 60,
+          ], $course);
+          file_put_contents(__DIR__ . '/cmid.txt', (string)$cm->coursemodule);
+          PHP
+          php fixture.php
+      - name: Test invitation, acceptance, handover and final scores without manual refresh
+        run: |
+          mkdir -p evidence
+          PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8090 -t moodle/public >server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8090/login/index.php -o /dev/null
+          cat > live.cjs <<'JS'
+          const {chromium, firefox} = require('playwright');
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const base = 'http://127.0.0.1:8090';
+          const game = base + '/mod/collabmatch/view.php?id=' + fs.readFileSync('cmid.txt', 'utf8').trim();
+          const engines = [], pages = [];
+          const log = message => {
+              console.log(message);
+              fs.appendFileSync('evidence/run.txt', message + '\n');
+          };
+          async function login(engine, username) {
+              const browser = await engine.launch();
+              engines.push(browser);
+              const page = await browser.newPage({viewport: {width: 1360, height: 940}});
+              page.setDefaultTimeout(30000);
+              page.on('pageerror', e => log(username + ' JS error: ' + e.message));
+              await page.goto(base + '/login/index.php');
+              await page.locator('#username').fill(username);
+              await page.locator('#password').fill(process.env.LEARNER_PASS);
+              await Promise.all([
+                  page.waitForURL(url => !url.pathname.startsWith('/login/')),
+                  page.locator('#loginbtn').click()
+              ]);
+              pages.push([username, page]);
+              log(username + ' signed in using ' + engine.name());
+              return page;
+          }
+          const see = (page, text) => page.getByText(text, {exact: true}).first().waitFor({state: 'visible'});
+          const button = (page, name) => page.getByRole('button', {name, exact: true});
+          const form = page => page.locator('#collabmatch-move-form');
+          // Observe an actual polling response before the other player acts.
+          async function ready(page) {
+              const response = await page.waitForResponse(r =>
+                  r.url().includes('/lib/ajax/service.php') &&
+                  (r.request().postData() || '').includes('mod_collabmatch_get_state'));
+              const data = await response.json();
+              assert.ok(data.some(row => !row.error && row.data && 'hasgame' in row.data), 'State polling failed');
+          }
+          async function photos(stage) {
+              await Promise.all(pages.map(([name, page]) =>
+                  page.screenshot({path: 'evidence/' + stage + '-' + name + '.png', fullPage: true, timeout: 10000})));
+              log('Captured both screens: ' + stage);
+          }
+          async function turn(active, waiting) {
+              await see(active, 'Your turn');
+              await form(active).waitFor({state: 'visible'});
+              await see(waiting, 'Waiting for the other learner to complete the next move.');
+              assert.equal(await form(waiting).count(), 0, 'Waiting player has a move form');
+              await Promise.all([ready(active), ready(waiting)]);
+          }
+          async function move(page, animal, group) {
+              await page.locator('#collabmatch-item-select').selectOption({label: animal});
+              await page.locator('#collabmatch-zone-select').selectOption({label: group});
+              await button(page, 'Submit move').click();
+          }
+          async function run() {
+              const c = await login(chromium, 'charlie');
+              const j = await login(firefox, 'johnny');
+              // Johnny visits first so Charlie can find him in the recent visitors list.
+              await j.goto(game);
+              await ready(j);
+              await c.goto(game);
+              await see(c, 'Johnny Bravo');
+              await ready(c);
+              await photos('01-ready');
+              log('Charlie invites Johnny. Waiting for the invitation in Firefox.');
+              await button(c, 'Invite').click();
+              await see(c, 'Game progress');
+              await see(j, 'Pending invitations');
+              await button(j, 'Join game').waitFor();
+              await Promise.all([ready(c), ready(j)]);
+              await photos('02-invited');
+              log('Johnny joins. Waiting for the first turn in Chromium.');
+              await button(j, 'Join game').click();
+              await turn(c, j);
+              await photos('03-charlie-turn');
+              log('Charlie plays Owl -> Bird. Waiting for the move in Firefox.');
+              await move(c, 'Owl', 'Bird');
+              await turn(j, c);
+              await see(j, 'Charlie Brown: Owl -> Bird');
+              await photos('04-johnny-turn');
+              log('Johnny deliberately plays Otter -> Bird. Waiting for both results.');
+              await move(j, 'Otter', 'Bird');
+              await Promise.all([
+                  see(c, 'Game Over! Charlie Brown scored 1 and Johnny Bravo scored 0. You won!'),
+                  see(j, 'Game Over! Johnny Bravo scored 0 and Charlie Brown scored 1. You lost.')
+              ]);
+              for (const [, page] of pages) assert.equal(await form(page).count(), 0);
+              await photos('05-results');
+              log('PASS: Both learners saw the correct result. The test never refreshed either page.');
+          }
+          run().catch(async error => {
+              process.exitCode = 1;
+              log('FAIL: ' + error.message);
+              await photos('failure').catch(() => {});
+          }).finally(async () => {
+              await Promise.allSettled(engines.map(b => b.close()));
+          });
+          JS
+          node live.cjs
+      - name: Keep paired screenshots and progress report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Charlie-and-Johnny
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
