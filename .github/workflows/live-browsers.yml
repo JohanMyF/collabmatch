@@ -100,12 +100,29 @@ jobs:
           $manual = enrol_get_plugin('manual');
           $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
           $role = $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+          $learnerpass = getenv('LEARNER_PASS');
+          if (!$learnerpass) {
+              throw new RuntimeException('Missing temporary learner password.');
+          }
           foreach (['charlie' => 'Brown', 'johnny' => 'Bravo'] as $name => $surname) {
               $id = user_create_user((object)[
                   'username' => $name, 'firstname' => ucfirst($name), 'lastname' => $surname,
                   'email' => $name . '@example.com', 'confirmed' => 1, 'auth' => 'manual',
-                  'mnethostid' => $CFG->mnet_localhost_id, 'password' => getenv('LEARNER_PASS'),
-              ]);
+                  'mnethostid' => $CFG->mnet_localhost_id, 'password' => $learnerpass,
+              ], true);
+              $user = $DB->get_record('user', ['id' => $id], '*', MUST_EXIST);
+              if (!$user->confirmed || $user->suspended || $user->auth !== 'manual') {
+                  throw new RuntimeException("Unexpected account settings for $name.");
+              }
+              if (!validate_internal_user_password($user, $learnerpass)) {
+                  echo "Initial password was not set correctly for $name. Setting via Moodle's manual auth plugin.\n";
+                  get_auth_plugin('manual')->user_update_password($user, $learnerpass);
+                  $user = $DB->get_record('user', ['id' => $id], '*', MUST_EXIST);
+                  if (!validate_internal_user_password($user, $learnerpass)) {
+                      throw new RuntimeException("Test account setup failed for $name.");
+                  }
+              }
+              echo "Verified synthetic account for $name.\n";
               $manual->enrol_user($instance, $id, $role);
           }
           $cm = add_moduleinfo((object)[
@@ -126,7 +143,11 @@ jobs:
           PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8090 -t moodle/public >server.log 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
-          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8090/login/index.php -o /dev/null
+          for attempt in {1..20}; do
+            if curl -fs http://127.0.0.1:8090/login/index.php -o /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8090/login/index.php -o /dev/null
           cat > live.cjs <<'JS'
           const {chromium, firefox} = require('playwright');
           const fs = require('node:fs');
@@ -135,6 +156,7 @@ jobs:
           const game = base + '/mod/collabmatch/view.php?id=' + fs.readFileSync('cmid.txt', 'utf8').trim();
           const engines = [], pages = [];
           const log = message => {
+              message = message.replaceAll(process.env.LEARNER_PASS, '[masked]');
               console.log(message);
               fs.appendFileSync('evidence/run.txt', message + '\n');
           };
@@ -142,16 +164,30 @@ jobs:
               const browser = await engine.launch();
               engines.push(browser);
               const page = await browser.newPage({viewport: {width: 1360, height: 940}});
+              pages.push([username, page]);
               page.setDefaultTimeout(30000);
               page.on('pageerror', e => log(username + ' JS error: ' + e.message));
+              log('Opening Moodle for ' + username + ' in ' + engine.name());
               await page.goto(base + '/login/index.php');
-              await page.locator('#username').fill(username);
-              await page.locator('#password').fill(process.env.LEARNER_PASS);
+              const user = page.locator('#username');
+              const password = page.locator('#password');
+              await user.fill(username);
+              await password.fill(process.env.LEARNER_PASS);
+              await password.blur();
+              assert.ok(await user.inputValue() === username, 'Unexpected login username');
+              assert.ok(await password.inputValue() === process.env.LEARNER_PASS, 'Password field changed');
               await Promise.all([
-                  page.waitForURL(url => !url.pathname.startsWith('/login/')),
+                  page.waitForURL(url => url.pathname !== '/login/index.php' || url.searchParams.has('loginredirect'),
+                      {waitUntil: 'domcontentloaded'}),
                   page.locator('#loginbtn').click()
               ]);
-              pages.push([username, page]);
+              const path = new URL(page.url()).pathname;
+              log(username + ' reached ' + path);
+              if (path.startsWith('/login/')) {
+                  const alerts = await page.locator('#loginerrormessage, .alert-danger, [role=alert], .errormessage').allInnerTexts();
+                  throw new Error(username + ' returned to login. ' + (alerts.join(' ').slice(0, 420) || 'See login screenshot.'));
+              }
+              await page.locator('#user-menu-toggle, .usermenu .dropdown-toggle').first().waitFor();
               log(username + ' signed in using ' + engine.name());
               return page;
           }
@@ -167,9 +203,15 @@ jobs:
               assert.ok(data.some(row => !row.error && row.data && 'hasgame' in row.data), 'State polling failed');
           }
           async function photos(stage) {
-              await Promise.all(pages.map(([name, page]) =>
-                  page.screenshot({path: 'evidence/' + stage + '-' + name + '.png', fullPage: true, timeout: 10000})));
-              log('Captured both screens: ' + stage);
+              const shots = await Promise.allSettled(pages.map(async ([name, page]) => {
+                  const path = 'evidence/' + stage + '-' + name + '.png';
+                  await page.screenshot({path, fullPage: true, timeout: 10000,
+                      mask: [page.locator('#password, input[type=password]')]});
+                  log('Saved ' + path);
+              }));
+              const failed = shots.filter(result => result.status === 'rejected');
+              log(stage + ': saved ' + (shots.length - failed.length) + ' of ' + shots.length + ' open screens.');
+              if (failed.length) throw failed[0].reason;
           }
           async function turn(active, waiting) {
               await see(active, 'Your turn');
@@ -222,7 +264,7 @@ jobs:
           run().catch(async error => {
               process.exitCode = 1;
               log('FAIL: ' + error.message);
-              await photos('failure').catch(() => {});
+              await photos('failure').catch(e => log('Screenshot error: ' + e.message));
           }).finally(async () => {
               await Promise.allSettled(engines.map(b => b.close()));
           });
