@@ -42,13 +42,28 @@ jobs:
           extensions: curl, dom, gd, iconv, intl, mbstring, mysqli, simplexml, soap, sodium, xml, xmlreader, xmlwriter, zip, exif
           ini-values: max_input_vars=5000, memory_limit=512M
           coverage: none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install the two browser engines
         run: |
           npm install --no-audit --no-fund playwright@1.56.1
           npx playwright install --with-deps chromium firefox
+      - name: Set and verify UTF-8 on the disposable Moodle database
+        env:
+          DB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          db() {
+            docker exec -e MYSQL_PWD=disposable "$DB_CONTAINER" mariadb -umoodle --batch --skip-column-names moodle -e "$1"
+          }
+          settings="SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()"
+          echo "Before: $(db "$settings")" | tee evidence/database.txt
+          db "ALTER DATABASE moodle CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+          after=$(db "$settings")
+          echo "After: $after" | tee -a evidence/database.txt
+          [[ "$after" == $'utf8mb4\tutf8mb4_unicode_ci' ]]
       - name: Install an isolated Moodle 5.2 site with this plugin
         working-directory: moodle
         run: |
@@ -215,7 +230,7 @@ jobs:
           node live.cjs
       - name: Keep paired screenshots and progress report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Charlie-and-Johnny
           path: evidence/
