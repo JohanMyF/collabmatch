@@ -134,13 +134,14 @@ jobs:
               'matchpairs' => "Owl|Bird\nOtter|Mammal", 'grade' => 100, 'passingpercentage' => 50,
               'howitworkstext' => 'Take turns.', 'timerenabled' => 0, 'timeseconds' => 60,
           ], $course);
+          file_put_contents(__DIR__ . '/courseid.txt', (string)$course->id);
           file_put_contents(__DIR__ . '/cmid.txt', (string)$cm->coursemodule);
           PHP
           php fixture.php
       - name: Test invitation, acceptance, handover and final scores without manual refresh
         run: |
           mkdir -p evidence
-          PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8090 -t moodle/public >server.log 2>&1 &
+          php -S 127.0.0.1:8090 -t moodle/public >server.log 2>&1 &
           server=$!
           trap 'kill "$server" || true' EXIT
           for attempt in {1..20}; do
@@ -168,7 +169,13 @@ jobs:
               page.setDefaultTimeout(30000);
               page.on('pageerror', e => log(username + ' JS error: ' + e.message));
               log('Opening Moodle for ' + username + ' in ' + engine.name());
-              await page.goto(base + '/login/index.php');
+              const course = base + '/course/view.php?id=' + fs.readFileSync('courseid.txt', 'utf8').trim();
+              await page.goto(course, {waitUntil: 'load'});
+              await page.locator('#loginbtn').waitFor();
+              await page.waitForFunction(() => document.querySelector('#login input[name=logintoken]')?.value.length > 0);
+              const cookies = await page.context().cookies(base);
+              assert.ok(cookies.some(c => c.name.startsWith('MoodleSession')), 'Moodle session cookie missing');
+              log(username + ': login form and session cookie present.');
               const user = page.locator('#username');
               const password = page.locator('#password');
               await user.fill(username);
@@ -176,11 +183,17 @@ jobs:
               await password.blur();
               assert.ok(await user.inputValue() === username, 'Unexpected login username');
               assert.ok(await password.inputValue() === process.env.LEARNER_PASS, 'Password field changed');
-              await Promise.all([
+              const [submitted] = await Promise.all([
+                  page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/login/index.php'),
                   page.waitForURL(url => url.pathname !== '/login/index.php' || url.searchParams.has('loginredirect'),
                       {waitUntil: 'domcontentloaded'}),
                   page.locator('#loginbtn').click()
               ]);
+              const fields = new URLSearchParams(submitted.postData() || '');
+              assert.ok(fields.get('username') === username, 'Unexpected submitted test username');
+              assert.ok(fields.get('password') === process.env.LEARNER_PASS, 'Submitted test password differs from fixture');
+              assert.ok(fields.get('logintoken'), 'Login form did not submit its token');
+              log(username + ': submitted account fields match the fixture and a form token was sent.');
               const path = new URL(page.url()).pathname;
               log(username + ' reached ' + path);
               if (path.startsWith('/login/')) {
@@ -229,7 +242,7 @@ jobs:
               const c = await login(chromium, 'charlie');
               const j = await login(firefox, 'johnny');
               // Johnny visits first so Charlie can find him in the recent visitors list.
-              await j.goto(game);
+              if (j.url() !== game) await j.goto(game);
               await ready(j);
               await c.goto(game);
               await see(c, 'Johnny Bravo');
@@ -269,7 +282,35 @@ jobs:
               await Promise.allSettled(engines.map(b => b.close()));
           });
           JS
-          node live.cjs
+          if ! node live.cjs; then
+            cat > reason.php <<'PHP'
+          <?php
+          define('CLI_SCRIPT', true);
+          require __DIR__ . '/moodle/public/config.php';
+          $rows = $DB->get_records('logstore_standard_log',
+              ['eventname' => '\core\event\user_login_failed'], 'id DESC', 'id, other', 0, 2);
+          if (!$rows) {
+              echo "No login failure recorded in Moodle's standard log.\n";
+          }
+          foreach ($rows as $row) {
+              $info = json_decode($row->other, true);
+              if (!is_array($info)) {
+                  $info = @unserialize($row->other, ['allowed_classes' => false]);
+              }
+              $reason = $info['reason'] ?? null;
+              $labels = [];
+              foreach (get_defined_constants() as $key => $value) {
+                  if (str_starts_with($key, 'AUTH_LOGIN_') && (string)$value === (string)$reason) {
+                      $labels[] = $key;
+                  }
+              }
+              echo "Moodle login reason: " . (is_numeric($reason) ? (int)$reason : 'unknown') .
+                  ' ' . implode(', ', $labels) . PHP_EOL;
+          }
+          PHP
+            php reason.php | tee evidence/login-reason.txt
+            exit 1
+          fi
       - name: Keep paired screenshots and progress report
         if: always()
         uses: actions/upload-artifact@v6
