@@ -1,7 +1,7 @@
 name: CollabMatch live multiplayer
 on:
   push:
-    branches: [behat-testing]
+    branches: [behat-testing, refactoring]
   workflow_dispatch:
 
 permissions:

@@ -2,7 +2,7 @@ name: CollabMatch browser tests
 
 on:
   push:
-    branches: [behat-testing]
+    branches: [behat-testing, refactoring]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    name: Solo game in Chrome
+    name: Solo and multiplayer games in Chrome
     timeout-minutes: 30
     runs-on: ubuntu-24.04
 
