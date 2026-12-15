@@ -59,7 +59,6 @@ function collabmatch_supports($feature) {
  * @param stdClass $data Activity settings.
  * @param mod_collabmatch_mod_form $mform Moodle supplies this callback argument even when no form processing is needed.
  * @return int New activity ID.
- * @SuppressWarnings(PHPMD.UnusedFormalParameter)
  */
 function collabmatch_add_instance($data, $mform) {
     global $DB;
@@ -89,7 +88,6 @@ function collabmatch_add_instance($data, $mform) {
  * @param stdClass $data Updated settings.
  * @param mod_collabmatch_mod_form $mform Moodle supplies this callback argument even when no form processing is needed.
  * @return bool Whether the record was updated.
- * @SuppressWarnings(PHPMD.UnusedFormalParameter)
  */
 function collabmatch_update_instance($data, $mform) {
     global $DB;
