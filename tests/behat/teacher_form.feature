@@ -20,7 +20,6 @@ Feature: Configure Collaborative Match as an editing teacher
     And I turn editing mode on
     And I add a "Collaborative Match" to section "1" using the activity chooser
     And I set the field "id_name" to "Wildlife challenge"
-    And I expand all fieldsets
     And I set the field "id_targetzones" to "Mammal"
     And I set the field "id_matchpairs" to "Zebra|Mammal"
 
