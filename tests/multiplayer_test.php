@@ -42,10 +42,10 @@ final class multiplayer_test extends \advanced_testcase {
     /**
      * Prepare two participants with independent roles for the activity.
      *
-     * @param bool $restricted Deny play to the student only.
+     * @param int $permission Student play capability override for this activity.
      * @return array Activity, student, partner and course.
      */
-    private function prepare_players(bool $restricted = true): array {
+    private function prepare_players(int $permission = CAP_PROHIBIT): array {
         global $DB;
 
         $this->resetAfterTest();
@@ -59,12 +59,12 @@ final class multiplayer_test extends \advanced_testcase {
         $generator->enrol_user($student->id, $course->id, $roleid);
         $generator->enrol_user($partner->id, $course->id, 'teacher');
         $context = \context_module::instance($activity->cmid);
-        if ($restricted) {
-            assign_capability('mod/collabmatch:play', CAP_PROHIBIT, $roleid, $context->id, true);
+        if ($permission !== CAP_INHERIT) {
+            assign_capability('mod/collabmatch:play', $permission, $roleid, $context->id, true);
         }
         $this->setUser($student);
         $this->assertTrue(has_capability('mod/collabmatch:view', $context));
-        $this->assertSame(!$restricted, has_capability('mod/collabmatch:play', $context));
+        $this->assertSame($permission === CAP_INHERIT, has_capability('mod/collabmatch:play', $context));
         $this->assertTrue(has_capability('mod/collabmatch:play', $context, $partner->id));
         return [$activity, $student, $partner, $course];
     }
@@ -175,7 +175,7 @@ final class multiplayer_test extends \advanced_testcase {
      * Eligible players can invite and join. Other learners see no shared game.
      */
     public function test_invitation_join_and_private_state(): void {
-        [$activity, $student, $partner, $course] = $this->prepare_players(false);
+        [$activity, $student, $partner, $course] = $this->prepare_players(CAP_INHERIT);
         $sink = $this->redirectMessages();
         $invite = invite_player::execute($activity->cmid, $partner->id);
         $this->assertSame('invited', $invite['status']);

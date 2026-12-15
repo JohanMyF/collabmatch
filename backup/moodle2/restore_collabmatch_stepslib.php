@@ -27,7 +27,7 @@
  *
  * @package    mod_collabmatch
  */
-class restore_collabmatch_activity_structure_step extends restore_activity_structure_step {
+class restore_collabmatch_structure_step extends restore_activity_structure_step {
     /**
      * Define the structure paths to process.
      *

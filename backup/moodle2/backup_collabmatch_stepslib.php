@@ -30,7 +30,7 @@
  *
  * @package    mod_collabmatch
  */
-class backup_collabmatch_activity_structure_step extends backup_activity_structure_step {
+class backup_collabmatch_structure_step extends backup_activity_structure_step {
     /**
      * Define the structure for the backup file.
      *

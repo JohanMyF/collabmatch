@@ -67,10 +67,10 @@ final class backup_restore_test extends \advanced_testcase {
      * Run Moodle's backup and restore into a different course.
      *
      * @param \stdClass $data Original course and activity.
-     * @param bool $users Whether to include user data.
+     * @param array $options Moodle course duplication options. By default omit learner data.
      * @return \stdClass Restored activity.
      */
-    private function copy_activity(\stdClass $data, bool $users = false): \stdClass {
+    private function copy_activity(\stdClass $data, array $options = []): \stdClass {
         global $CFG, $DB;
 
         require_once($CFG->dirroot . '/course/externallib.php');
@@ -82,7 +82,7 @@ final class backup_restore_test extends \advanced_testcase {
             1,
             [
                 ['name' => 'activities', 'value' => 1],
-                ['name' => 'users', 'value' => (int)$users],
+                ['name' => 'users', 'value' => (int)($options['users'] ?? 0)],
             ]
         );
         $this->assertNotEquals($data->course->id, $result['id']);
@@ -214,7 +214,7 @@ final class backup_restore_test extends \advanced_testcase {
         $gradeitem->update('mod/collabmatch');
         $original = $this->find_item($data->source);
         $this->assertEquals(60, $original->gradepass, 'Source gradebook before backup');
-        $copy = $this->copy_activity($data, $users);
+        $copy = $this->copy_activity($data, ['users' => $users]);
         $this->assertEquals($games, $DB->get_records('collabmatch_game'));
         $this->assertEquals($moves, $DB->get_records('collabmatch_move'));
         $item = $this->find_item($copy);
