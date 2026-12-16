@@ -40,12 +40,14 @@ require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
  * 2. active/waiting games with no moves ever made, older than 7 days
  * 3. active/waiting games with a recorded last move older than 14 days
  *
- * The actual deletion is delegated to collabmatch_delete_game()
- * in lib.php so that one shared deletion path is used.
+ * Each batch rechecks expiry before deleting games and their associated moves.
  *
  * @package mod_collabmatch
  */
 class cleanup_stale_games extends \core\task\scheduled_task {
+    /** @var int Maximum number of candidate games in a transaction. */
+    private const BATCH_SIZE = 500;
+
     /**
      * Human-readable task name shown in the Moodle scheduled tasks UI.
      *
@@ -64,76 +66,73 @@ class cleanup_stale_games extends \core\task\scheduled_task {
         global $DB;
 
         $now = time();
+        $expiry = "(status = ? AND timecreated < ?)
+                OR (status IN (?, ?) AND (
+                       (lastmovetime = 0 AND timecreated < ?)
+                    OR (lastmovetime > 0 AND lastmovetime < ?)
+                ))";
+        $params = [
+            'invited',
+            $now - 2 * DAYSECS,
+            'active',
+            'waiting',
+            $now - 7 * DAYSECS,
+            $now - 14 * DAYSECS,
+        ];
 
-        // Thresholds.
-        $inviteexpiry = $now - (48 * 60 * 60);         // 48 hours.
-        $nomoveexpiry = $now - (7 * 24 * 60 * 60);     // 7 days.
-        $stalledexpiry = $now - (14 * 24 * 60 * 60);   // 14 days.
+        $lastid = 0;
+        $deleted = 0;
+        do {
+            $games = $DB->get_records_select(
+                'collabmatch_game',
+                "id > ? AND ($expiry)",
+                array_merge([$lastid], $params),
+                'id ASC',
+                'id',
+                0,
+                self::BATCH_SIZE
+            );
+            if (!$games) {
+                break;
+            }
 
-        mtrace('mod_collabmatch: stale game cleanup started');
+            $lastid = (int)array_key_last($games);
+            $deleted += $this->delete_expired_batch(array_keys($games), $expiry, $params);
+        } while (count($games) === self::BATCH_SIZE);
 
-        $deletedcount = 0;
+        mtrace('CollabMatch cleanup removed ' . $deleted . ' stale games.');
+    }
 
-        /*
-         * ---------------------------------------------------------
-         * 1. Delete invited games that were never accepted
-         * ---------------------------------------------------------
-         */
-        $invitedgames = $DB->get_records_select(
-            'collabmatch_game',
-            'status = ? AND timecreated < ?',
-            ['invited', $inviteexpiry],
-            '',
-            'id'
-        );
+    /**
+     * Recheck each candidate and preserve moves for any games that resumed.
+     *
+     * @param int[] $ids Candidate game IDs.
+     * @param string $expiry Expiry conditions for this run.
+     * @param array $params Positional parameters for the expiry conditions.
+     * @return int Number of candidate games no longer present.
+     */
+    private function delete_expired_batch(array $ids, string $expiry, array $params): int {
+        global $DB;
 
-        foreach ($invitedgames as $game) {
-            collabmatch_delete_game($game->id);
-            $deletedcount++;
-            mtrace('Deleted stale invited game ID ' . $game->id);
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            // Delete conditionally before touching moves, as a player may have just resumed a game.
+            [$insql, $idparams] = $DB->get_in_or_equal($ids);
+            $DB->delete_records_select(
+                'collabmatch_game',
+                "id $insql AND ($expiry)",
+                array_merge($idparams, $params)
+            );
+            $remaining = $DB->get_records_list('collabmatch_game', 'id', $ids, '', 'id');
+            $removed = array_diff($ids, array_keys($remaining));
+            if ($removed) {
+                $DB->delete_records_list('collabmatch_move', 'gameid', array_values($removed));
+            }
+            $transaction->allow_commit();
+            return count($removed);
+        } catch (\Throwable $exception) {
+            $transaction->rollback($exception);
+            throw $exception;
         }
-
-        /*
-         * ---------------------------------------------------------
-         * 2. Delete active/waiting games where nobody ever made a move
-         * ---------------------------------------------------------
-         *
-         * These are games that were created, perhaps joined,
-         * but never really got going.
-         */
-        $nomovegames = $DB->get_records_select(
-            'collabmatch_game',
-            'status IN (?, ?) AND lastmovetime = 0 AND timecreated < ?',
-            ['active', 'waiting', $nomoveexpiry],
-            '',
-            'id'
-        );
-
-        foreach ($nomovegames as $game) {
-            collabmatch_delete_game($game->id);
-            $deletedcount++;
-            mtrace('Deleted stale no-move game ID ' . $game->id);
-        }
-
-        /*
-         * ---------------------------------------------------------
-         * 3. Delete active/waiting games that stalled after moves began
-         * ---------------------------------------------------------
-         */
-        $stalledgames = $DB->get_records_select(
-            'collabmatch_game',
-            'status IN (?, ?) AND lastmovetime > 0 AND lastmovetime < ?',
-            ['active', 'waiting', $stalledexpiry],
-            '',
-            'id'
-        );
-
-        foreach ($stalledgames as $game) {
-            collabmatch_delete_game($game->id);
-            $deletedcount++;
-            mtrace('Deleted stalled game ID ' . $game->id);
-        }
-
-        mtrace('mod_collabmatch: stale game cleanup finished. Deleted ' . $deletedcount . ' game(s).');
     }
 }

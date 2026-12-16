@@ -113,15 +113,7 @@ function collabmatch_update_instance($data, $mform) {
 }
 
 /**
- * ============================================
- * DELETE A SINGLE GAME SAFELY
- * ============================================
- *
- * This is the single source of truth
- * for deleting a game and its related data.
- *
- * Parent → Child logic:
- *   Game → Moves
+ * Delete a single game and its moves.
  *
  * @param int $gameid
  * @return void
@@ -266,49 +258,23 @@ function collabmatch_calculate_user_percentage($collabmatch, $userid) {
         return null;
     }
 
-    $games = $DB->get_records_select(
-        'collabmatch_game',
-        'collabmatchid = ? AND status = ? AND (playera = ? OR playerb = ?)',
-        [$collabmatch->id, 'finished', $userid, $userid],
-        '',
-        'id'
-    );
-
+    // The left join keeps a finished attempt with no correct moves eligible for a zero grade.
+    $sql = "SELECT g.id, COUNT(m.id) AS correctcount
+              FROM {collabmatch_game} g
+         LEFT JOIN {collabmatch_move} m
+                ON m.gameid = g.id AND m.userid = ? AND m.correct = ?
+             WHERE g.collabmatchid = ? AND g.status = ?
+               AND (g.playera = ? OR g.playerb = ?)
+          GROUP BY g.id
+          ORDER BY correctcount DESC, g.id ASC";
+    $params = [$userid, 1, $collabmatch->id, 'finished', $userid, $userid];
+    $games = $DB->get_records_sql($sql, $params, 0, 1);
     if (!$games) {
         return null;
     }
 
-    $gameids = array_keys($games);
-    [$insql, $params] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
-
-    $sql = "SELECT gameid, COUNT(1) AS correctcount
-              FROM {collabmatch_move}
-             WHERE gameid $insql
-               AND userid = ?
-               AND correct = ?
-          GROUP BY gameid";
-    $params[] = $userid;
-    $params[] = 1;
-
-    $counts = $DB->get_records_sql($sql, $params);
-    $countbygameid = [];
-
-    foreach ($counts as $countrecord) {
-        $countbygameid[(int)$countrecord->gameid] = (int)$countrecord->correctcount;
-    }
-
-    $bestpercentage = 0.0;
-
-    foreach ($gameids as $gameid) {
-        $correctcount = $countbygameid[$gameid] ?? 0;
-        $percentage = ($correctcount / $totalpairs) * 100;
-
-        if ($percentage > $bestpercentage) {
-            $bestpercentage = $percentage;
-        }
-    }
-
-    return $bestpercentage;
+    $best = reset($games);
+    return ((int)$best->correctcount / $totalpairs) * 100;
 }
 
 /**
