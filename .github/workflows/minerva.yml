@@ -1,7 +1,7 @@
 name: CollabMatch endurance - Professor Minerva
 on:
   push:
-    branches: [endurance-testing]
+        branches: [endurace-testing, endurance-testing]
     paths:
       - '.github/workflows/minerva.yml'
       - '**/*.php'
