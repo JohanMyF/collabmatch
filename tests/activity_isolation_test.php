@@ -41,6 +41,26 @@ require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
 #[\PHPUnit\Framework\Attributes\CoversNothing]
 final class activity_isolation_test extends \advanced_testcase {
     /**
+     * Give each simulated request its own page and restore the calling environment.
+     *
+     * @param callable $operation External function call.
+     * @return array External function response.
+     */
+    private function activity_request(callable $operation): array {
+        global $PAGE, $COURSE;
+
+        $originalpage = $PAGE;
+        $originalcourse = $COURSE;
+        try {
+            $PAGE = new \moodle_page();
+            return $operation();
+        } finally {
+            $PAGE = $originalpage;
+            $COURSE = $originalcourse;
+        }
+    }
+
+    /**
      * A learner plays three games with identical titles, two in the same course.
      */
     public function test_identical_names_keep_games_and_grades_separate(): void {
@@ -68,7 +88,9 @@ final class activity_isolation_test extends \advanced_testcase {
         $this->setUser($student);
         $games = [];
         foreach ($activities as $activity) {
-            $game = external\start_single_player::execute($activity->cmid);
+            $game = $this->activity_request(
+                fn() => external\start_single_player::execute($activity->cmid)
+            );
             $games[] = $game['gameid'];
         }
         $this->assertCount(3, array_unique($games));
@@ -76,12 +98,18 @@ final class activity_isolation_test extends \advanced_testcase {
         // Interleave moves so that selecting the newest game globally would fail.
         $answers = [['Bird', 'Mammal'], ['Bird', 'Bird'], ['Mammal', 'Bird']];
         foreach ($activities as $index => $activity) {
-            $state = external\get_state::execute($activity->cmid);
+            $state = $this->activity_request(
+                fn() => external\get_state::execute($activity->cmid)
+            );
             $this->assertEquals($games[$index], $state['gameid']);
-            submit_move::execute($activity->cmid, 'Owl', $answers[$index][0]);
+            $this->activity_request(
+                fn() => submit_move::execute($activity->cmid, 'Owl', $answers[$index][0])
+            );
         }
         foreach ($activities as $index => $activity) {
-            $result = submit_move::execute($activity->cmid, 'Otter', $answers[$index][1]);
+            $result = $this->activity_request(
+                fn() => submit_move::execute($activity->cmid, 'Otter', $answers[$index][1])
+            );
             $this->assertSame('finished', $result['status']);
         }
 
