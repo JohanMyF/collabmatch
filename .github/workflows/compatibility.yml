@@ -2,7 +2,7 @@ name: CollabMatch compatibility (30 environments)
 
 on:
   push:
-    branches: [compatibility-testing]
+    branches: [compatibility-testing, accessibility-testing]
     paths:
       - .github/workflows/compatibility.yml
       - '**/*.php'
