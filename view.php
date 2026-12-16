@@ -315,7 +315,6 @@ if ($currentgame && $currentgame->status === 'finished') {
     $PAGE->requires->js_call_amd('mod_collabmatch/help_panel', 'init', [
         'collabmatch-help-btn',
         'collabmatch-how-panel',
-        5000,
     ]);
     $PAGE->requires->js_call_amd('mod_collabmatch/poller', 'init', [$cm->id]);
     $PAGE->requires->js_call_amd('mod_collabmatch/invite_sender', 'init', [$cm->id]);
@@ -337,7 +336,6 @@ if (!$currentgame) {
     $PAGE->requires->js_call_amd('mod_collabmatch/help_panel', 'init', [
         'collabmatch-help-btn',
         'collabmatch-how-panel',
-        5000,
     ]);
     $PAGE->requires->js_call_amd('mod_collabmatch/poller', 'init', [$cm->id]);
     $PAGE->requires->js_call_amd('mod_collabmatch/invite_sender', 'init', [$cm->id]);
@@ -387,7 +385,6 @@ echo html_writer::end_div();
 $PAGE->requires->js_call_amd('mod_collabmatch/help_panel', 'init', [
     'collabmatch-help-btn',
     'collabmatch-how-panel',
-    5000,
 ]);
 
 if ($currentgame->status === 'active' && $myturn) {

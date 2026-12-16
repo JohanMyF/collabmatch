@@ -27,6 +27,7 @@ Feature: Play a single-player Collaborative Match game
     And I set the field "collabmatch-zone-select" to "<answer>"
     And I press "Submit move"
     And I should see "Owl -> <answer>"
+    And I should see "<feedback>" in the ".collabmatch-move-result" "css_element"
     And I set the field "collabmatch-item-select" to "Otter"
     And I set the field "collabmatch-zone-select" to "Mammal"
     And I press "Submit move"
@@ -34,6 +35,6 @@ Feature: Play a single-player Collaborative Match game
     And I should not see "1. Choose a question"
 
     Examples:
-      | answer | score |
-      | Bird   | 2     |
-      | Mammal | 1     |
+      | answer | score | feedback  |
+      | Bird   | 2     | Correct   |
+      | Mammal | 1     | Incorrect |
