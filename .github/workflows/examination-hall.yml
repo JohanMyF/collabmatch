@@ -6,6 +6,7 @@ on:
       - '.github/workflows/examination-hall.yml'
       - 'classes/external/*.php'
       - 'lib.php'
+      - 'version.php'
       - 'db/install.xml'
   workflow_dispatch:
 

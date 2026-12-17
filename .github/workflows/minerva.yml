@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/minerva.yml'
       - '**/*.php'
+      - 'CHANGELOG.md'
       - 'db/install.xml'
   workflow_dispatch:
 
