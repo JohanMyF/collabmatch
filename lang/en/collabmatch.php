@@ -110,6 +110,7 @@ $string['noactivegamefound'] = 'No active game found.';
 $string['noavailablelearners'] = 'No available learners have been active in this course in the last few minutes.';
 $string['nogame'] = 'No active game was found for you in this activity.';
 $string['nogameyet'] = 'No game yet';
+$string['noinstances'] = 'There are no Collaborative Match activities in this course.';
 $string['nomovesyet'] = 'No moves yet';
 $string['notinvitedtothisgame'] = 'You were not invited to this game.';
 $string['notyourturn'] = 'It is not your turn.';
