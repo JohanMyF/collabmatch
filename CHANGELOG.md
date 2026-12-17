@@ -1,8 +1,12 @@
 # CollabMatch change history
 
+## 0.3 Stable · 2026121701 · 17 December 2026
+
+This build updates release metadata and documentation after the RC1 sandbox play-through. Game logic, database handling and tests are unchanged from RC1.
+
 ## 0.3 RC1 · 2026121700 · 17 December 2026
 
-Sandbox candidate following 0.2 Alpha. The changes below describe the development cycle. Acceptance and public release are pending.
+Sandbox candidate following 0.2 Alpha. The changes below describe the development cycle. The author subsequently confirmed successful sandbox gameplay.
 
 - Update both players’ grades when a game finishes and preserve the best result across repeated attempts and bulk recalculation.
 - Calculate the best individual score in the database. Process stale games in bounded batches and recheck expiry.

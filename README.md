@@ -1,10 +1,10 @@
 # CollabMatch · Collaborative Match
 
-**Moodle activity • mod_collabmatch • 0.3 RC1 • 17 December 2026**
+**Moodle activity • mod_collabmatch • 0.3 Stable • 17 December 2026**
 
 A learner can practise matching independently or invite a partner to take turns on a shared set of questions. The teacher supplies the items and categories. Players choose which item to tackle next. After the game, ask partners why they left certain items for one another. This gives the teacher a way to explore how learners make decisions together.
 
-This candidate is for sandbox evaluation. The proposed educational benefits still need classroom evaluation.
+Try the activity in a sandbox before deploying it. The proposed educational benefits still need classroom evaluation.
 
 ## Create a short activity
 
@@ -35,11 +35,11 @@ With two pairs and a maximum of 100, one correct match each gives both partners 
 
 ## Install or upgrade in a sandbox
 
-Back up the database, Moodle data directory and existing code together. Record a sample of current instructions, games and grades. Confirm that the installed build is older than 2026121700. Avoid uninstalling an existing activity to upgrade it.
+Back up the database, Moodle data directory and existing code together. Record a sample of current instructions, games and grades. Confirm that the installed build is older than 2026121701. Avoid uninstalling an existing activity to upgrade it.
 
 Use the Moodle plugin installer with the ZIP containing only the collabmatch directory. For a manual installation place that directory under the site's active mod directory alongside other activities. On a standard Moodle 5.2 layout this is public/mod/collabmatch. Replace the previous code directory during maintenance and complete the upgrade through Site administration → Notifications. Purge caches and confirm the build under Plugins overview. To roll back, restore the matching backup of code, database and data files.
 
-The declared minimum build remains 2024042200. The compatibility workflow targets selected PHP and database combinations for Moodle 4.5, 5.1, 5.2 and 5.3. Moodle 4.4 and 5.0 are outside that matrix. Check the run for the exact candidate before making compatibility claims.
+The declared minimum build remains 2024042200. The compatibility workflow targets selected PHP and database combinations for Moodle 4.5, 5.1, 5.2 and 5.3. Moodle 4.4 and 5.0 are outside that matrix. The 30-environment run covered RC1. Version 0.3 Stable changes only release metadata and documentation from RC1.
 
 ## Operations and privacy
 

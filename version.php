@@ -28,11 +28,11 @@ $plugin->component = 'mod_collabmatch';
 
 // Plugin version (Date: YYYYMMDDXX).
 // Bump this to trigger Moodle upgrade steps.
-$plugin->version = 2026121700;
+$plugin->version = 2026121701;
 
 // Minimum Moodle version required.
 $plugin->requires = 2024042200;
 
-$plugin->maturity = MATURITY_RC;
+$plugin->maturity = MATURITY_STABLE;
 
-$plugin->release = '0.3 RC1';
+$plugin->release = '0.3 Stable';
