@@ -108,35 +108,43 @@ class invite_player extends external_api {
             throw new moodle_exception('invalidinvitee', 'mod_collabmatch');
         }
 
-        self::require_available_players($collabmatch->id, $USER->id, $inviteeuserid);
+        return \mod_collabmatch\player_lock::run(
+            $collabmatch->id,
+            [$USER->id, $inviteeuserid],
+            static function () use ($collabmatch, $cm, $inviteeuserid, $invitee): array {
+                global $DB, $USER;
 
-        $transaction = $DB->start_delegated_transaction();
+                self::require_available_players($collabmatch->id, $USER->id, $inviteeuserid);
 
-        $newsession = new stdClass();
-        $newsession->collabmatchid = $collabmatch->id;
-        $newsession->playera = (int)$USER->id;
-        $newsession->playerb = $inviteeuserid;
-        $newsession->currentturn = (int)$USER->id;
-        $newsession->status = 'invited';
-        $newsession->timecreated = time();
-        $newsession->timemodified = time();
-        $newsession->lastmove = '';
-        $newsession->lastplayer = 0;
-        $newsession->lastmovetime = 0;
+                $transaction = $DB->start_delegated_transaction();
 
-        $newsession->id = $DB->insert_record('collabmatch_game', $newsession);
+                $newsession = new stdClass();
+                $newsession->collabmatchid = $collabmatch->id;
+                $newsession->playera = (int)$USER->id;
+                $newsession->playerb = $inviteeuserid;
+                $newsession->currentturn = (int)$USER->id;
+                $newsession->status = 'invited';
+                $newsession->timecreated = time();
+                $newsession->timemodified = time();
+                $newsession->lastmove = '';
+                $newsession->lastplayer = 0;
+                $newsession->lastmovetime = 0;
 
-        self::notify_invitee($cm->id, $newsession->id, $collabmatch->name, $invitee);
+                $newsession->id = $DB->insert_record('collabmatch_game', $newsession);
 
-        $transaction->allow_commit();
+                self::notify_invitee($cm->id, $newsession->id, $collabmatch->name, $invitee);
 
-        return [
-            'success' => true,
-            'gameid' => (int)$newsession->id,
-            'status' => (string)$newsession->status,
-            'inviteeuserid' => $inviteeuserid,
-            'message' => get_string('invitesent', 'mod_collabmatch', fullname($invitee)),
-        ];
+                $transaction->allow_commit();
+
+                return [
+                    'success' => true,
+                    'gameid' => (int)$newsession->id,
+                    'status' => (string)$newsession->status,
+                    'inviteeuserid' => $inviteeuserid,
+                    'message' => get_string('invitesent', 'mod_collabmatch', fullname($invitee)),
+                ];
+            }
+        );
     }
 
     /**

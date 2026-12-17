@@ -92,55 +92,63 @@ class submit_move extends external_api {
             throw new moodle_exception('invalidparameter', 'error');
         }
 
-        $game = self::require_turn($collabmatch->id, $USER->id);
-        $zones = self::parse_zones($collabmatch->targetzones);
-        $pairs = self::parse_pairs($collabmatch->matchpairs);
-        $useditems = self::check_choice($game->id, $item, $zone, $pairs, $zones);
+        return \mod_collabmatch\player_lock::run(
+            $collabmatch->id,
+            [$USER->id],
+            static function () use ($collabmatch, $item, $zone): array {
+                global $DB, $USER;
 
-        $correct = ((string)$pairs[$item] === (string)$zone) ? 1 : 0;
+                $game = self::require_turn($collabmatch->id, $USER->id);
+                $zones = self::parse_zones($collabmatch->targetzones);
+                $pairs = self::parse_pairs($collabmatch->matchpairs);
+                $useditems = self::check_choice($game->id, $item, $zone, $pairs, $zones);
 
-        $transaction = $DB->start_delegated_transaction();
+                $correct = ((string)$pairs[$item] === (string)$zone) ? 1 : 0;
 
-        $move = new stdClass();
-        $move->gameid = $game->id;
-        $move->userid = $USER->id;
-        $move->choice = $item . ' -> ' . $zone;
-        $move->correct = $correct;
-        $move->timecreated = time();
-        $DB->insert_record('collabmatch_move', $move);
+                $transaction = $DB->start_delegated_transaction();
 
-        $game->lastmove = $move->choice;
-        $game->lastplayer = $USER->id;
-        $game->lastmovetime = $move->timecreated;
+                $move = new stdClass();
+                $move->gameid = $game->id;
+                $move->userid = $USER->id;
+                $move->choice = $item . ' -> ' . $zone;
+                $move->correct = $correct;
+                $move->timecreated = time();
+                $DB->insert_record('collabmatch_move', $move);
 
-        self::advance_turn($game, $USER->id);
-        $game->timemodified = time();
+                $game->lastmove = $move->choice;
+                $game->lastplayer = $USER->id;
+                $game->lastmovetime = $move->timecreated;
 
-        $useditems[$item] = true;
-        $remainingcount = count(array_diff_key($pairs, $useditems));
+                self::advance_turn($game, $USER->id);
+                $game->timemodified = time();
 
-        if ($remainingcount === 0) {
-            $game->status = 'finished';
-        }
+                $useditems[$item] = true;
+                $remainingcount = count(array_diff_key($pairs, $useditems));
 
-        $DB->update_record('collabmatch_game', $game);
+                if ($remainingcount === 0) {
+                    $game->status = 'finished';
+                }
 
-        collabmatch_update_grades($collabmatch, $game->playera);
-        if (!empty($game->playerb)) {
-            collabmatch_update_grades($collabmatch, $game->playerb);
-        }
+                $DB->update_record('collabmatch_game', $game);
 
-        $transaction->allow_commit();
+                collabmatch_update_grades($collabmatch, $game->playera);
+                if (!empty($game->playerb)) {
+                    collabmatch_update_grades($collabmatch, $game->playerb);
+                }
 
-        return [
-            'success' => true,
-            'gameid' => (int)$game->id,
-            'status' => (string)$game->status,
-            'currentturn' => (int)$game->currentturn,
-            'correct' => (int)$correct,
-            'remainingcount' => (int)$remainingcount,
-            'message' => get_string('movesubmittedsuccessfully', 'mod_collabmatch'),
-        ];
+                $transaction->allow_commit();
+
+                return [
+                    'success' => true,
+                    'gameid' => (int)$game->id,
+                    'status' => (string)$game->status,
+                    'currentturn' => (int)$game->currentturn,
+                    'correct' => (int)$correct,
+                    'remainingcount' => (int)$remainingcount,
+                    'message' => get_string('movesubmittedsuccessfully', 'mod_collabmatch'),
+                ];
+            }
+        );
     }
 
     /**
