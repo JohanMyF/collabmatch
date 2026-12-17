@@ -25,7 +25,7 @@
 .collabmatch-min {
     max-width: 980px;
     margin: 0 auto;
-    
+
 }
 
 .collabmatch-topbar {
@@ -143,10 +143,10 @@
     font-size: 13px;
 }
 
-.collabmatch-select {
+select.custom-select.collabmatch-select {
     display: block;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: 100%;
+    max-width: 100%;
     min-width: 0;
     box-sizing: border-box;
 }
@@ -216,25 +216,21 @@
 
 .collabmatch-move-row {
     display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 12px;
-    align-items: center;
+    gap: 4px;
+    overflow-wrap: anywhere;
     padding: 12px 10px;
     border-radius: 12px;
     background: #f8fafc;
     border: 1px solid #e5edf7;
 }
 
-.collabmatch-move-dot {
-    width: 22px;
-    height: 22px;
-    border-radius: 999px;
-    display: grid;
-    place-items: center;
-    font-size: 12px;
-    font-weight: 900;
-    color: #fff;
-    background: #2e7d32;
+.collabmatch-min [tabindex="-1"]:focus,
+.collabmatch-min button:focus-visible,
+.collabmatch-min select:focus-visible {
+    outline: 3px solid #17488c;
+    outline-offset: 3px;
+    box-shadow: 0 0 0 3px #fff;
+    scroll-margin-top: 6rem;
 }
 
 .collabmatch-action-list {

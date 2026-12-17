@@ -1,0 +1,376 @@
+name: CollabMatch - Operation Examination Hall
+on:
+  push:
+    branches: [endurace-testing]
+    paths:
+      - '.github/workflows/examination-hall.yml'
+      - 'classes/external/*.php'
+      - 'lib.php'
+      - 'version.php'
+      - 'db/install.xml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: 30 and 100 learners plus competing requests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: testroot
+          MARIADB_DATABASE: moodle
+          MARIADB_USER: moodle
+          MARIADB_PASSWORD: disposable
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: moodle/moodle
+          ref: MOODLE_502_STABLE
+          path: moodle
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, dom, gd, iconv, intl, mbstring, mysqli, simplexml, soap, sodium, xml, xmlreader, xmlwriter, zip, exif
+          ini-values: max_input_vars=5000, memory_limit=512M
+          coverage: none
+      - name: Set and verify UTF-8 on the disposable Moodle database
+        env:
+          DB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          db() {
+            docker exec -e MYSQL_PWD=disposable "$DB_CONTAINER" mariadb -umoodle --batch --skip-column-names moodle -e "$1"
+          }
+          settings="SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()"
+          echo "Before: $(db "$settings")" | tee evidence/database.txt
+          db "ALTER DATABASE moodle CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+          after=$(db "$settings")
+          echo "After: $after" | tee -a evidence/database.txt
+          [[ "$after" == $'utf8mb4\tutf8mb4_unicode_ci' ]]
+      - name: Install an isolated Moodle 5.2 site with this plugin
+        working-directory: moodle
+        run: |
+          mkdir -p public/mod/collabmatch
+          rsync -a --exclude='.git' --exclude='.github' ../plugin/ public/mod/collabmatch/
+          composer install --no-dev --no-interaction --prefer-dist --no-progress
+          installer=admin/cli/install.php
+          if [ ! -f "$installer" ]; then installer=public/admin/cli/install.php; fi
+          php "$installer" --non-interactive --agree-license --lang=en \
+            --wwwroot=http://127.0.0.1:8090 --dataroot="$RUNNER_TEMP/site-data" \
+            --dbtype=mariadb --dbhost=127.0.0.1 --dbname=moodle --dbuser=moodle --dbpass=disposable \
+            --fullname="CollabMatch laboratory" --shortname=Lab --adminuser=admin \
+            --adminpass="Aa1!$(openssl rand -hex 18)" --adminemail=admin@example.com
+      - name: Prepare 136 synthetic learners in one untimed activity
+        run: |
+          pass="Aa1!$(openssl rand -hex 15)"
+          echo "::add-mask::$pass"
+          echo "LEARNER_PASS=$pass" >> "$GITHUB_ENV"
+          export LEARNER_PASS="$pass"
+          cat > fixture.php <<'PHP'
+          <?php
+          define('CLI_SCRIPT', true);
+          require __DIR__ . '/moodle/public/config.php';
+          require_once($CFG->dirroot . '/course/lib.php');
+          require_once($CFG->dirroot . '/course/modlib.php');
+          require_once($CFG->dirroot . '/user/lib.php');
+          \core\session\manager::set_user(get_admin());
+          set_config('enabled', 0, 'tool_usertours');
+          set_config('noemailever', 1);
+          $course = create_course((object)[
+              'fullname' => 'Animal science', 'shortname' => 'C1', 'category' => 1,
+              'visible' => 1, 'format' => 'topics',
+          ]);
+          $manual = enrol_get_plugin('manual');
+          $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+          $role = $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+          $learnerpass = getenv('LEARNER_PASS');
+          if (!$learnerpass) {
+              throw new RuntimeException('Missing temporary learner password.');
+          }
+          $ids = [];
+          for ($i = 0; $i < 136; $i++) {
+              $name = 'student' . $i;
+              $surname = 'Learner';
+              $id = user_create_user((object)[
+                  'username' => $name, 'firstname' => ucfirst($name), 'lastname' => $surname,
+                  'email' => $name . '@example.com', 'confirmed' => 1, 'auth' => 'manual',
+                  'mnethostid' => $CFG->mnet_localhost_id, 'password' => $learnerpass,
+              ], true);
+              $user = $DB->get_record('user', ['id' => $id], '*', MUST_EXIST);
+              if (!$user->confirmed || $user->suspended || $user->auth !== 'manual') {
+                  throw new RuntimeException("Unexpected account settings for $name.");
+              }
+              if (!validate_internal_user_password($user, $learnerpass)) {
+                  echo "Initial password was not set correctly for $name. Setting via Moodle's manual auth plugin.\n";
+                  get_auth_plugin('manual')->user_update_password($user, $learnerpass);
+                  $user = $DB->get_record('user', ['id' => $id], '*', MUST_EXIST);
+                  if (!validate_internal_user_password($user, $learnerpass)) {
+                      throw new RuntimeException("Test account setup failed for $name.");
+                  }
+              }
+              $ids[] = (int)$id;
+              $manual->enrol_user($instance, $id, $role);
+          }
+          $cm = add_moduleinfo((object)[
+              'course' => $course->id, 'modulename' => 'collabmatch',
+              'module' => $DB->get_field('modules', 'id', ['name' => 'collabmatch'], MUST_EXIST),
+              'section' => 0, 'visible' => 1, 'groupmode' => 0, 'groupingid' => 0,
+              'name' => 'Animal groups', 'intro' => 'Take turns.', 'introformat' => FORMAT_HTML,
+              'prompttext' => 'Match each animal to its group.', 'targetzones' => "Bird\nMammal",
+              'matchpairs' => "Owl|Bird\nOtter|Mammal", 'grade' => 100, 'passingpercentage' => 50,
+              'howitworkstext' => 'Take turns.', 'timerenabled' => 0, 'timeseconds' => 60,
+          ], $course);
+          file_put_contents(__DIR__ . '/ids.json', json_encode($ids));
+          file_put_contents(__DIR__ . '/cmid.txt', (string)$cm->coursemodule);
+          PHP
+          php fixture.php
+      - name: Check gameplay, timing and stored grades on loopback
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          git -C moodle rev-parse HEAD > evidence/moodle-commit.txt
+          php -v > evidence/php.txt
+          cat > check.php <<'PHP'
+          <?php
+          define('CLI_SCRIPT', true);
+          require __DIR__ . '/moodle/public/config.php';
+          $cm = get_coursemodule_from_id('collabmatch', (int)file_get_contents(__DIR__ . '/cmid.txt'), 0, false, MUST_EXIST);
+          $item = $DB->get_field('grade_items', 'id', ['courseid' => $cm->course, 'itemmodule' => 'collabmatch',
+              'itemtype' => 'mod', 'iteminstance' => $cm->instance, 'itemnumber' => 0], MUST_EXIST);
+          echo json_encode([
+              'games' => array_values($DB->get_records('collabmatch_game', [], 'id', 'id,playera,playerb,status')),
+              'moves' => array_values($DB->get_records('collabmatch_move', [], 'id', 'id,gameid,userid,choice,correct')),
+              'grades' => $DB->get_records_menu('grade_grades', ['itemid' => $item], '', 'userid,rawgrade'),
+          ], JSON_THROW_ON_ERROR);
+          PHP
+          php -l check.php
+          cat > hall.py <<'PYTHON'
+          import concurrent.futures as cf, csv, http.cookiejar, json, math, os, re, statistics, subprocess, threading, time
+          import urllib.request as web
+          from urllib.parse import urlencode
+          from pathlib import Path
+
+          base = 'http://127.0.0.1:8090'
+          out = Path('evidence')
+          ids = list(map(int, json.loads(Path('ids.json').read_text())))
+          cm = int(Path('cmid.txt').read_text())
+          assert len(set(ids)) == len(ids) == 136
+          clients, results, issues, observations = {}, [], [], []
+          lock = threading.Lock()
+          active = 0
+          clock = time.perf_counter
+          origin = clock()
+          class Local(web.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, url):
+                  if not url.startswith(base + '/'):
+                      raise ValueError('Off-site redirect blocked')
+                  return super().redirect_request(req, fp, code, msg, headers, url)
+
+          def login(i):
+              jar = http.cookiejar.CookieJar()
+              op = web.build_opener(web.ProxyHandler({}), web.HTTPCookieProcessor(jar), Local())
+              url = base + '/login/index.php'
+              page = op.open(url, timeout=45).read().decode()
+              token = re.search(r'name="logintoken"[^>]*value="([^"]+)"', page)
+              if not token:
+                  raise RuntimeError('No Moodle login token')
+              data = dict(username='student'+str(i%136), password=os.environ['LEARNER_PASS'], logintoken=token[1])
+              response = op.open(url, urlencode(data).encode(), timeout=60)
+              html = response.read().decode()
+              key = re.search(r'"sesskey"\s*:\s*"([a-zA-Z0-9]+)"', html)
+              if '/login/index.php' in response.url or not key or 'loggedinasguest' in html:
+                  raise RuntimeError('Session setup failed for learner '+str(i%136))
+              clients[i] = op, key[1]
+
+          def request(group, phase, i, method, args, gate):
+              global active
+              op, key = clients[i]
+              url = base+'/lib/ajax/service.php?'+urlencode(dict(sesskey=key,info='mod_collabmatch_'+method))
+              body = json.dumps([dict(index=0,methodname='mod_collabmatch_'+method,args=dict(cmid=cm,**args))]).encode()
+              req = web.Request(url, body, {'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'})
+              gate.wait(30)
+              with lock:
+                  active += 1
+                  count = active
+              start = clock()
+              code, data = 'ok', {}
+              try:
+                  with op.open(req, timeout=60) as resp:
+                      payload = json.load(resp)
+                  obj = payload[0] if isinstance(payload,list) else payload
+                  if obj.get('error') or 'exception' in obj or 'data' not in obj:
+                      err = obj.get('exception',obj)
+                      code = str(err.get('errorcode','ajax_error')) if isinstance(err,dict) else 'ajax_error'
+                  else:
+                      data = obj['data']
+                      if not isinstance(data,dict) or data.get('success') is False:
+                          code = 'invalid_response'
+                          data = {}
+              except Exception as exc:
+                  code = type(exc).__name__ + str(getattr(exc,'code',''))
+              end = clock()
+              with lock:
+                  active -= 1
+                  results.append([group,phase,i%136,method,round(start-origin,4),round(1000*(end-start),3),count,code])
+              return code,data,start,end
+
+          def wave(group, phase, jobs, allowed=()):
+              gate = threading.Barrier(len(jobs))
+              futures = [pool.submit(request,group,phase,*job,gate) for job in jobs]
+              answers = [f.result() for f in futures]
+              for job,(code,data,_,_) in zip(jobs,answers):
+                  if code != 'ok' and code not in allowed:
+                      issues.append(f'{group} {phase} learner {job[0]%136} returned {code}')
+              return answers
+
+          def check(condition, detail):
+              if not condition:
+                  issues.append(detail)
+
+          def invite(i,j): return i,'invite_player',dict(inviteeuserid=ids[j])
+          def join(i,g): return i,'join_game',dict(gameid=g)
+          def move(i,second=False):
+              return i,'submit_move',dict(item='Otter' if second else 'Owl',zone='Mammal' if second else 'Bird')
+          def poll(i): return i,'get_state',{}
+
+          def cohort(first,n):
+              group = str(n)
+              students = list(range(first,first+n))
+              pairs = students[::2]
+              invites = wave(group,'invite',[invite(i,i+1) for i in pairs])
+              games = {i:r[1].get('gameid') for i,r in zip(pairs,invites)}
+              if not all(games.values()):
+                  raise RuntimeError('Missing game IDs in '+group+' learner cohort')
+              check(len(set(games.values()))==len(pairs),group+' duplicate game IDs')
+              joined = wave(group,'accept',[join(i+1,games[i]) for i in pairs])
+              for i,r in zip(pairs,joined):
+                  check(r[1].get('currentturn')==ids[i],f'{group} wrong starting turn {i}')
+              begin = clock()
+              # Ten scheduled polling waves. The other player reads while a move is submitted.
+              for k in range(10):
+                  time.sleep(max(0,begin+3*k-clock()))
+                  acting = pairs if k==3 else students[1::2] if k==7 else []
+                  jobs = [move(i,k==7) if i in acting else poll(i) for i in students]
+                  replies = wave(group,'round'+str(k+1),jobs)
+                  for i,(_,data,_,_) in zip(students,replies):
+                      a = i-i%2
+                      check(data.get('gameid')==games[a],f'{group} wrong game in round {k+1} for {i}')
+                      if i in acting:
+                          check(data.get('correct')==1 and data.get('status')==('active' if k==3 else 'finished'),
+                                f'{group} unexpected move result {i}')
+                      elif not acting:
+                          check(data.get('status')==('finished' if k>7 else 'active'),f'{group} state {i} round {k+1}')
+                          if k<7:
+                              check(data.get('currentturn')==ids[a+(k>3)],f'{group} turn {i} round {k+1}')
+              observations.append(f'{n} learners completed ten scheduled waves in {clock()-begin:.1f} s from first to last response.')
+              print(observations[-1],flush=True)
+
+          def competing(label,jobs,allowed):
+              replies = wave('races',label,jobs,allowed)
+              overlap = max(r[2] for r in replies)<min(r[3] for r in replies)
+              codes = [r[0] for r in replies]
+              observations.append(f'{label} returned {codes}. Client requests overlapped = {overlap}.')
+              check(overlap,label+' client timing inconclusive')
+              check(codes.count('ok')==1,label+' expected one accepted request, observed '+str(codes))
+
+          def races():
+              competing('reciprocal invites',[invite(130,131),invite(131,130)],['playeralreadybusy'])
+              sent = wave('races','setup',[invite(132,133),invite(134,135)])
+              g,h = [r[1]['gameid'] for r in sent]
+              competing('double accept',[join(133,g),join(133+136,g)],['gamecannotbejoined'])
+              wave('races','prepare move',[join(135,h)])
+              competing('double move',[move(134),move(134+136)],['notyourturn','itemalreadyused'])
+              wave('races','finish',[move(135,True)])
+
+          def audit():
+              db = json.loads(subprocess.check_output(['php','check.php']))
+              games,moves,grades = [db[k] for k in ('games','moves','grades')]
+              observations.append(f"Database contains {len(games)} games and {len(moves)} moves. Expected 68 and 132.")
+              check(len(games)==68 and len(moves)==132,'Unexpected database totals')
+              for i in range(0,136,2):
+                  a,b=ids[i:i+2]
+                  pair=[g for g in games if {int(g['playera']),int(g['playerb'])}=={a,b}]
+                  check(len(pair)==1,f'Pair {i} has {len(pair)} games')
+                  if len(pair)!=1: continue
+                  game=pair[0]
+                  expected={130:'invited',132:'active'}.get(i,'finished')
+                  check(game['status']==expected,f'Pair {i} unexpected status')
+                  actual=sorted((int(m['userid']),m['choice'],int(m['correct'])) for m in moves if m['gameid']==game['id'])
+                  wanted=sorted([(a,'Owl -> Bird',1),(b,'Otter -> Mammal',1)]) if expected=='finished' else []
+                  check(actual==wanted,f'Pair {i} wrong or duplicate move')
+                  for uid in [a,b]:
+                      grade=grades.get(str(uid))
+                      check((grade is not None and float(grade)==50) if wanted else grade is None,f'Unexpected raw grade for {uid}')
+
+          def report():
+              with (out/'requests.csv').open('w') as f:
+                  w=csv.writer(f)
+                  w.writerow(['group','phase','learner_index','method','started_s','elapsed_ms','in_flight_at_start','outcome'])
+                  w.writerows(results)
+              lines=['# CollabMatch | Examination Hall',os.getenv('GITHUB_SHA','local'), '',
+                     'Group | Calls | OK | Other | Peak in flight | Median ms | p95 ms | Max ms','---|---:|---:|---:|---:|---:|---:|---:']
+              for group in ['30','100','races','recovery']:
+                  rows=[r for r in results if r[0]==group]
+                  if not rows: continue
+                  times=sorted(r[5] for r in rows)
+                  ok=sum(r[-1]=='ok' for r in rows)
+                  n=len(rows)
+                  lines.append(f'{group} | {n} | {ok} | {n-ok} | {max(r[6] for r in rows)} | {statistics.median(times):.1f} | {times[math.ceil(.95*n)-1]:.1f} | {times[-1]:.1f}')
+              lines+=['','Other includes deliberate duplicate rejections. Times include queueing. Login is excluded.',
+                      'Eight PHP CLI server workers plus parent on one temporary runner. Client overlap does not establish database overlap.',
+                      'Each completed game has two correct moves, one per learner, worth 50 each. No production capacity claim.','']
+              lines+=['- '+s for s in observations]+['',f'Integrity and execution issues: {len(issues)}']
+              (out/'issues.txt').write_text('\n'.join(issues) or 'None')
+              lines+=['- '+s for s in issues[:15]]
+              body='\n'.join(lines)+'\n'
+              (out/'summary.md').write_text(body)
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(body)
+              print(body)
+
+          try:
+              with cf.ThreadPoolExecutor(6) as setup:
+                  list(setup.map(login,list(range(136))+[269,270]))
+              with cf.ThreadPoolExecutor(100) as pool:
+                  cohort(0,30)
+                  cohort(30,100)
+                  races()
+                  time.sleep(3)
+                  back=wave('recovery','after load',[poll(i) for i in (0,1,30,31)])
+                  check(all(r[1].get('status')=='finished' for r in back),'Recovery state incorrect')
+              audit()
+          except Exception as ex:
+              issues.append('Execution interrupted at '+type(ex).__name__+'. Check the Actions step log.')
+              raise
+          finally:
+              report()
+          if issues: raise SystemExit('Review issues.txt')
+          PYTHON
+          PHP_CLI_SERVER_WORKERS=8 setsid php -d opcache.enable_cli=1 -S 127.0.0.1:8090 -t moodle/public >server.log 2>&1 &
+          server=$!
+          trap 'kill -- -"$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8090/login/index.php -o /dev/null
+          python3 hall.py
+      - name: Save results even if a check failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: CollabMatch-Examination-Hall
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: warn

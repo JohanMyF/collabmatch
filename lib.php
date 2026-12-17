@@ -27,13 +27,13 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/gradelib.php');
 
 /**
- * ============================================
- * FEATURE SUPPORT
- * ============================================
+ * Reports support for an activity feature.
+ *
+ * @param string $feature Moodle feature identifier.
+ * @return bool|null Support status or null for unknown features.
  */
 function collabmatch_supports($feature) {
     switch ($feature) {
-
         case FEATURE_MOD_INTRO:
         case FEATURE_SHOW_DESCRIPTION:
         case FEATURE_COMPLETION_TRACKS_VIEWS:
@@ -54,9 +54,11 @@ function collabmatch_supports($feature) {
 }
 
 /**
- * ============================================
- * ADD INSTANCE
- * ============================================
+ * Creates an activity and its grade item.
+ *
+ * @param stdClass $data Activity settings.
+ * @param mod_collabmatch_mod_form $mform Moodle supplies this callback argument even when no form processing is needed.
+ * @return int New activity ID.
  */
 function collabmatch_add_instance($data, $mform) {
     global $DB;
@@ -81,9 +83,11 @@ function collabmatch_add_instance($data, $mform) {
 }
 
 /**
- * ============================================
- * UPDATE INSTANCE
- * ============================================
+ * Updates the activity settings and grades.
+ *
+ * @param stdClass $data Updated settings.
+ * @param mod_collabmatch_mod_form $mform Moodle supplies this callback argument even when no form processing is needed.
+ * @return bool Whether the record was updated.
  */
 function collabmatch_update_instance($data, $mform) {
     global $DB;
@@ -109,15 +113,7 @@ function collabmatch_update_instance($data, $mform) {
 }
 
 /**
- * ============================================
- * DELETE A SINGLE GAME SAFELY
- * ============================================
- *
- * This is the single source of truth
- * for deleting a game and its related data.
- *
- * Parent → Child logic:
- *   Game → Moves
+ * Delete a single game and its moves.
  *
  * @param int $gameid
  * @return void
@@ -133,9 +129,10 @@ function collabmatch_delete_game($gameid) {
 }
 
 /**
- * ============================================
- * DELETE INSTANCE (ACTIVITY)
- * ============================================
+ * Deletes the activity and its associated data.
+ *
+ * @param int $id Activity instance ID.
+ * @return bool Whether deletion succeeded.
  */
 function collabmatch_delete_instance($id) {
     global $DB;
@@ -162,9 +159,11 @@ function collabmatch_delete_instance($id) {
 }
 
 /**
- * ============================================
- * GRADE FUNCTIONS
- * ============================================
+ * Updates the grade item for the activity.
+ *
+ * @param stdClass $collabmatch Activity record.
+ * @param array|stdClass|null $grades Optional grade data.
+ * @return int Grade update status.
  */
 function collabmatch_grade_item_update($collabmatch, $grades = null) {
     $itemdetails = [
@@ -235,7 +234,7 @@ function collabmatch_count_total_pairs($collabmatch) {
             continue;
         }
 
-        list($item, $zone) = array_map('trim', explode('|', $line, 2));
+        [$item, $zone] = array_map('trim', explode('|', $line, 2));
         if ($item !== '' && $zone !== '') {
             $count++;
         }
@@ -259,49 +258,23 @@ function collabmatch_calculate_user_percentage($collabmatch, $userid) {
         return null;
     }
 
-    $games = $DB->get_records_select(
-        'collabmatch_game',
-        'collabmatchid = ? AND status = ? AND (playera = ? OR playerb = ?)',
-        [$collabmatch->id, 'finished', $userid, $userid],
-        '',
-        'id'
-    );
-
+    // The left join keeps a finished attempt with no correct moves eligible for a zero grade.
+    $sql = "SELECT g.id, COUNT(m.id) AS correctcount
+              FROM {collabmatch_game} g
+         LEFT JOIN {collabmatch_move} m
+                ON m.gameid = g.id AND m.userid = ? AND m.correct = ?
+             WHERE g.collabmatchid = ? AND g.status = ?
+               AND (g.playera = ? OR g.playerb = ?)
+          GROUP BY g.id
+          ORDER BY correctcount DESC, g.id ASC";
+    $params = [$userid, 1, $collabmatch->id, 'finished', $userid, $userid];
+    $games = $DB->get_records_sql($sql, $params, 0, 1);
     if (!$games) {
         return null;
     }
 
-    $gameids = array_keys($games);
-    list($insql, $params) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
-
-    $sql = "SELECT gameid, COUNT(1) AS correctcount
-              FROM {collabmatch_move}
-             WHERE gameid $insql
-               AND userid = ?
-               AND correct = ?
-          GROUP BY gameid";
-    $params[] = $userid;
-    $params[] = 1;
-
-    $counts = $DB->get_records_sql($sql, $params);
-    $countbygameid = [];
-
-    foreach ($counts as $countrecord) {
-        $countbygameid[(int)$countrecord->gameid] = (int)$countrecord->correctcount;
-    }
-
-    $bestpercentage = 0.0;
-
-    foreach ($gameids as $gameid) {
-        $correctcount = $countbygameid[$gameid] ?? 0;
-        $percentage = ($correctcount / $totalpairs) * 100;
-
-        if ($percentage > $bestpercentage) {
-            $bestpercentage = $percentage;
-        }
-    }
-
-    return $bestpercentage;
+    $best = reset($games);
+    return ((int)$best->correctcount / $totalpairs) * 100;
 }
 
 /**
@@ -312,8 +285,6 @@ function collabmatch_calculate_user_percentage($collabmatch, $userid) {
  * @return void
  */
 function collabmatch_update_grades($collabmatch, $userid = 0) {
-    global $DB;
-
     $grades = [];
     $grademax = isset($collabmatch->grade) ? (float)$collabmatch->grade : 100.0;
 
@@ -331,6 +302,26 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
         return;
     }
 
+    $bestpercentages = collabmatch_best_percentages($collabmatch);
+    foreach ($bestpercentages as $uid => $percentage) {
+        $grades[$uid] = (object)[
+            'userid' => $uid,
+            'rawgrade' => round(($percentage / 100) * $grademax, 2),
+        ];
+    }
+
+    collabmatch_grade_item_update($collabmatch, $grades ? $grades : null);
+}
+
+/**
+ * Calculate the best percentage for every participant in a finished game.
+ *
+ * @param stdClass $collabmatch Activity instance.
+ * @return array Best percentages keyed by learner ID, including zero scores.
+ */
+function collabmatch_best_percentages($collabmatch): array {
+    global $DB;
+
     $games = $DB->get_records(
         'collabmatch_game',
         ['collabmatchid' => $collabmatch->id, 'status' => 'finished'],
@@ -339,47 +330,25 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
     );
 
     if (!$games) {
-        collabmatch_grade_item_update($collabmatch, null);
-        return;
+        return [];
     }
 
     $totalpairs = collabmatch_count_total_pairs($collabmatch);
     if ($totalpairs <= 0) {
-        collabmatch_grade_item_update($collabmatch, null);
-        return;
+        return [];
     }
 
-    $userids = [];
-    $bestpercentages = [];
-    $gameids = [];
-
-    foreach ($games as $game) {
-        $gameids[] = (int)$game->id;
-
-        if (!empty($game->playera)) {
-            $userids[(int)$game->playera] = (int)$game->playera;
-            if (!array_key_exists((int)$game->playera, $bestpercentages)) {
-                $bestpercentages[(int)$game->playera] = 0.0;
-            }
-        }
-
-        if (!empty($game->playerb)) {
-            $userids[(int)$game->playerb] = (int)$game->playerb;
-            if (!array_key_exists((int)$game->playerb, $bestpercentages)) {
-                $bestpercentages[(int)$game->playerb] = 0.0;
-            }
-        }
+    $bestpercentages = collabmatch_initial_scores($games);
+    if (!$bestpercentages) {
+        return [];
     }
 
-    if (!$userids || !$gameids) {
-        collabmatch_grade_item_update($collabmatch, null);
-        return;
-    }
+    $gameids = array_keys($games);
+    $userids = array_keys($bestpercentages);
+    [$gameinsql, $gameparams] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
+    [$userinsql, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_QM);
 
-    list($gameinsql, $gameparams) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
-    list($userinsql, $userparams) = $DB->get_in_or_equal(array_values($userids), SQL_PARAMS_QM);
-
-    $sql = "SELECT userid, gameid, COUNT(1) AS correctcount
+    $sql = "SELECT MIN(id) AS attemptkey, userid, gameid, COUNT(1) AS correctcount
               FROM {collabmatch_move}
              WHERE gameid $gameinsql
                AND userid $userinsql
@@ -398,12 +367,24 @@ function collabmatch_update_grades($collabmatch, $userid = 0) {
         }
     }
 
-    foreach ($bestpercentages as $uid => $percentage) {
-        $grades[$uid] = (object)[
-            'userid' => $uid,
-            'rawgrade' => round(($percentage / 100) * $grademax, 2),
-        ];
+    return $bestpercentages;
+}
+
+/**
+ * Start each participant at zero so learners with no correct moves receive a grade.
+ *
+ * @param array $games Finished games in this activity.
+ * @return array Zero scores keyed by learner ID.
+ */
+function collabmatch_initial_scores(array $games): array {
+    $scores = [];
+    foreach ($games as $game) {
+        foreach ([$game->playera, $game->playerb] as $playerid) {
+            if (!empty($playerid)) {
+                $scores[(int)$playerid] = 0.0;
+            }
+        }
     }
 
-    collabmatch_grade_item_update($collabmatch, $grades ? $grades : null);
+    return $scores;
 }

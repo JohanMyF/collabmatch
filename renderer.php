@@ -22,15 +22,12 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Main renderer for CollabMatch.
  *
  * @package    mod_collabmatch
  */
 class mod_collabmatch_renderer extends plugin_renderer_base {
-
     /**
      * Render the top help button and help panel.
      *
@@ -39,7 +36,8 @@ class mod_collabmatch_renderer extends plugin_renderer_base {
      */
     public function render_help_panel(string $howitworkstext): string {
         $output = html_writer::start_div('collabmatch-topbar');
-        $output .= html_writer::tag('button',
+        $output .= html_writer::tag(
+            'button',
             get_string('howitworksbutton', 'mod_collabmatch'),
             [
                 'type' => 'button',
@@ -94,7 +92,8 @@ class mod_collabmatch_renderer extends plugin_renderer_base {
             'div',
             html_writer::tag(
                 'div',
-                html_writer::tag('h3', $heading) . html_writer::tag('p', $bannertext)
+                html_writer::tag('h3', $heading) .
+                html_writer::tag('p', $bannertext, ['id' => 'collabmatch-turn-description'])
             ) . $timerhtml,
             ['class' => 'collabmatch-turn-banner']
         );
@@ -364,11 +363,11 @@ class mod_collabmatch_renderer extends plugin_renderer_base {
                 }
 
                 $movetext = !empty($move->choice) ? $move->choice : get_string('nomovesyet', 'mod_collabmatch');
-                $icon = !empty($move->correct) ? '✓' : '•';
+                $result = get_string(!empty($move->correct) ? 'correct' : 'incorrect', 'mod_collabmatch');
 
                 $content .= html_writer::tag(
                     'div',
-                    html_writer::tag('div', $icon, ['class' => 'collabmatch-move-dot']) .
+                    html_writer::tag('strong', $result, ['class' => 'collabmatch-move-result']) .
                     html_writer::tag('div', s($movename . ': ' . $movetext)),
                     ['class' => 'collabmatch-move-row']
                 );

@@ -31,8 +31,6 @@
 
 namespace mod_collabmatch\privacy;
 
-defined('MOODLE_INTERNAL') || die();
-
 use context;
 use context_module;
 use core_privacy\local\metadata\collection;
@@ -40,6 +38,7 @@ use core_privacy\local\metadata\provider as metadata_provider;
 use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\approved_userlist;
 use core_privacy\local\request\contextlist;
+use core_privacy\local\request\core_userlist_provider;
 use core_privacy\local\request\helper;
 use core_privacy\local\request\plugin\provider as request_provider;
 use core_privacy\local\request\transform;
@@ -51,8 +50,7 @@ use stdClass;
 /**
  * Privacy provider implementation for CollabMatch.
  */
-class provider implements metadata_provider, request_provider {
-
+class provider implements core_userlist_provider, metadata_provider, request_provider {
     /**
      * Describe the personal data stored by the plugin.
      *
@@ -102,15 +100,15 @@ class provider implements metadata_provider, request_provider {
 
         if ($games) {
             $gameids = array_keys($games);
-            list($insql, $params) = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
+            [$insql, $params] = $DB->get_in_or_equal($gameids, SQL_PARAMS_QM);
 
             $DB->delete_records_select('collabmatch_move', "gameid $insql", $params);
         }
 
         $DB->delete_records('collabmatch_game', ['collabmatchid' => $collabmatchid]);
     }
-    
-    
+
+
     /**
      * Get the list of contexts containing user data for the specified user.
      *
@@ -175,22 +173,13 @@ class provider implements metadata_provider, request_provider {
 
         $userid = $contextlist->get_user()->id;
 
-        $modulecontexts = [];
-        $instanceids = [];
-        foreach ($contextlist->get_contexts() as $context) {
-            if (!$context instanceof context_module) {
-                continue;
-            }
-
-            $modulecontexts[(int)$context->instanceid] = $context;
-            $instanceids[] = (int)$context->instanceid;
-        }
+        [$modulecontexts, $instanceids] = self::approved_modules($contextlist);
 
         if (!$instanceids) {
             return;
         }
 
-        list($cminsql, $cmparams) = $DB->get_in_or_equal($instanceids, SQL_PARAMS_QM);
+        [$cminsql, $cmparams] = $DB->get_in_or_equal($instanceids, SQL_PARAMS_QM);
 
         $cms = $DB->get_records_select(
             'course_modules',
@@ -204,12 +193,77 @@ class provider implements metadata_provider, request_provider {
             return;
         }
 
+        [$collabmatches, $gamesbyactivity, $movesbyactivity] = self::load_export_records($cms, $userid);
+
+        foreach ($cms as $cm) {
+            $cmid = (int)$cm->id;
+            $collabmatchid = (int)$cm->instance;
+
+            if (!isset($modulecontexts[$cmid]) || !isset($collabmatches[$collabmatchid])) {
+                continue;
+            }
+
+            $context = $modulecontexts[$cmid];
+            $collabmatch = $collabmatches[$collabmatchid];
+            $activitygames = $gamesbyactivity[$collabmatchid] ?? [];
+            $activitymoves = $movesbyactivity[$collabmatchid] ?? [];
+
+            $exportgames = self::export_games($activitygames, $userid);
+            $exportmoves = self::export_moves($activitymoves);
+
+            $data = (object) [
+                'activityname' => format_string($collabmatch->name, true, ['context' => $context]),
+                'games' => array_values($exportgames),
+                'moves' => array_values($exportmoves),
+            ];
+
+            $subcontext = [
+                get_string('privacy:collabmatchdata', 'mod_collabmatch'),
+            ];
+
+            helper::export_context_files($context, $contextlist->get_user());
+            writer::with_context($context)->export_data($subcontext, $data);
+        }
+    }
+
+    /**
+     * Select the module contexts from the approved export request.
+     *
+     * @param approved_contextlist $contextlist Approved export contexts.
+     * @return array Module contexts and their course module IDs.
+     */
+    private static function approved_modules(approved_contextlist $contextlist): array {
+        $modulecontexts = [];
+        $instanceids = [];
+        foreach ($contextlist->get_contexts() as $context) {
+            if (!$context instanceof context_module) {
+                continue;
+            }
+
+            $modulecontexts[(int)$context->instanceid] = $context;
+            $instanceids[] = (int)$context->instanceid;
+        }
+
+        return [$modulecontexts, $instanceids];
+    }
+
+    /**
+     * Load activity records and group the requesting user's games and moves by activity.
+     *
+     * @param array $cms Course modules in the approved contexts.
+     * @param int $userid User requesting the export.
+     * @return array Activities, games and moves indexed by activity ID.
+     * @throws dml_exception
+     */
+    private static function load_export_records(array $cms, int $userid): array {
+        global $DB;
+
         $collabmatchids = [];
         foreach ($cms as $cm) {
             $collabmatchids[(int)$cm->instance] = (int)$cm->instance;
         }
 
-        list($collabinsql, $collabparams) = $DB->get_in_or_equal(array_values($collabmatchids), SQL_PARAMS_QM);
+        [$collabinsql, $collabparams] = $DB->get_in_or_equal(array_values($collabmatchids), SQL_PARAMS_QM);
 
         $collabmatches = $DB->get_records_select(
             'collabmatch',
@@ -245,59 +299,58 @@ class provider implements metadata_provider, request_provider {
             $movesbyactivity[(int)$move->collabmatchid][] = $move;
         }
 
-        foreach ($cms as $cm) {
-            $cmid = (int)$cm->id;
-            $collabmatchid = (int)$cm->instance;
+        return [$collabmatches, $gamesbyactivity, $movesbyactivity];
+    }
 
-            if (!isset($modulecontexts[$cmid]) || !isset($collabmatches[$collabmatchid])) {
-                continue;
-            }
-
-            $context = $modulecontexts[$cmid];
-            $collabmatch = $collabmatches[$collabmatchid];
-            $activitygames = $gamesbyactivity[$collabmatchid] ?? [];
-            $activitymoves = $movesbyactivity[$collabmatchid] ?? [];
-
-            $exportgames = [];
-            foreach ($activitygames as $game) {
-                $exportgames[] = (object) [
-                    'id' => $game->id,
-                    'playera' => ($game->playera == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->playera,
-                    'playerb' => ($game->playerb == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->playerb,
-                    'currentturn' => ($game->currentturn == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->currentturn,
-                    'status' => $game->status,
-                    'lastmove' => $game->lastmove,
-                    'lastplayer' => ($game->lastplayer == $userid) ? get_string('privacy:you', 'mod_collabmatch') : $game->lastplayer,
-                    'lastmovetime' => transform::datetime($game->lastmovetime),
-                    'timecreated' => transform::datetime($game->timecreated),
-                    'timemodified' => transform::datetime($game->timemodified),
-                ];
-            }
-
-            $exportmoves = [];
-            foreach ($activitymoves as $move) {
-                $exportmoves[] = (object) [
-                    'id' => $move->id,
-                    'gameid' => $move->gameid,
-                    'choice' => $move->choice,
-                    'correct' => (bool) $move->correct,
-                    'timecreated' => transform::datetime($move->timecreated),
-                ];
-            }
-
-            $data = (object) [
-                'activityname' => format_string($collabmatch->name, true, ['context' => $context]),
-                'games' => array_values($exportgames),
-                'moves' => array_values($exportmoves),
+    /**
+     * Hide partner identifiers and last moves belonging to other players.
+     *
+     * @param array $activitygames Games for this activity.
+     * @param int $userid User requesting the export.
+     * @return array Game summaries for the export.
+     */
+    private static function export_games(array $activitygames, int $userid): array {
+        $exportgames = [];
+        $you = get_string('privacy:you', 'mod_collabmatch');
+        foreach ($activitygames as $game) {
+            // Only include the requesting user's role and their own last move.
+            $ownlastmove = (int)$game->lastplayer === (int)$userid;
+            $exportgames[] = (object) [
+                'id' => $game->id,
+                'playera' => (int)$game->playera === (int)$userid ? $you : null,
+                'playerb' => (int)$game->playerb === (int)$userid ? $you : null,
+                'currentturn' => (int)$game->currentturn === (int)$userid ? $you : null,
+                'status' => $game->status,
+                'lastmove' => $ownlastmove ? $game->lastmove : null,
+                'lastplayer' => $ownlastmove ? $you : null,
+                'lastmovetime' => $ownlastmove ? transform::datetime($game->lastmovetime) : null,
+                'timecreated' => transform::datetime($game->timecreated),
+                'timemodified' => transform::datetime($game->timemodified),
             ];
-
-            $subcontext = [
-                get_string('privacy:collabmatchdata', 'mod_collabmatch'),
-            ];
-
-            helper::export_context_files($context, 'mod_collabmatch', 'intro', 0, $subcontext);
-            writer::with_context($context)->export_data($subcontext, $data);
         }
+
+        return $exportgames;
+    }
+
+    /**
+     * Format the requesting learner's moves for one activity.
+     *
+     * @param array $activitymoves Moves selected for this user and activity.
+     * @return array Move summaries for the export.
+     */
+    private static function export_moves(array $activitymoves): array {
+        $exportmoves = [];
+        foreach ($activitymoves as $move) {
+            $exportmoves[] = (object) [
+                'id' => $move->id,
+                'gameid' => $move->gameid,
+                'choice' => $move->choice,
+                'correct' => (bool) $move->correct,
+                'timecreated' => transform::datetime($move->timecreated),
+            ];
+        }
+
+        return $exportmoves;
     }
 
     /**
@@ -326,8 +379,6 @@ class provider implements metadata_provider, request_provider {
      * @throws dml_exception
      */
     public static function get_users_in_context(userlist $userlist): void {
-        global $DB;
-
         $context = $userlist->get_context();
         if (!$context instanceof context_module) {
             return;
@@ -432,32 +483,48 @@ class provider implements metadata_provider, request_provider {
                 continue;
             }
 
-            // Shared record: anonymise the requesting user's references to 0.
-            $update = new stdClass();
-            $update->id = $game->id;
-            $needsupdate = false;
+            self::anonymise_shared_game($game, $userid);
+        }
+    }
 
-            if ((int)$game->playera === $userid) {
-                $update->playera = 0;
-                $needsupdate = true;
-            }
-            if ((int)$game->playerb === $userid) {
-                $update->playerb = 0;
-                $needsupdate = true;
-            }
-            if ((int)$game->currentturn === $userid) {
-                $update->currentturn = 0;
-                $needsupdate = true;
-            }
-            if ((int)$game->lastplayer === $userid) {
-                $update->lastplayer = 0;
-                $needsupdate = true;
-            }
+    /**
+     * Clear the departing player's references while preserving the partner's data.
+     *
+     * @param stdClass $game Shared game record.
+     * @param int $userid User whose records are being removed.
+     * @throws dml_exception
+     */
+    private static function anonymise_shared_game(stdClass $game, int $userid): void {
+        global $DB;
 
-            if ($needsupdate) {
-                $update->timemodified = time();
-                $DB->update_record('collabmatch_game', $update);
-            }
+        // Shared record: anonymise the requesting user's references to 0.
+        $update = new stdClass();
+        $update->id = $game->id;
+        $needsupdate = false;
+
+        if ((int)$game->playera === $userid) {
+            $update->playera = 0;
+            $needsupdate = true;
+        }
+        if ((int)$game->playerb === $userid) {
+            $update->playerb = 0;
+            $needsupdate = true;
+        }
+        if ((int)$game->currentturn === $userid) {
+            $update->currentturn = 0;
+            $needsupdate = true;
+        }
+        if ((int)$game->lastplayer === $userid) {
+            // A stored timeout message may contain the departing player's full name.
+            $update->lastplayer = 0;
+            $update->lastmove = '';
+            $update->lastmovetime = 0;
+            $needsupdate = true;
+        }
+
+        if ($needsupdate) {
+            $update->timemodified = time();
+            $DB->update_record('collabmatch_game', $update);
         }
     }
 }

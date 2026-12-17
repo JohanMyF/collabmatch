@@ -22,8 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Execute collabmatch upgrade steps.
  *
@@ -33,10 +31,11 @@ defined('MOODLE_INTERNAL') || die();
 function xmldb_collabmatch_upgrade($oldversion) {
     global $DB;
 
+    require_once(__DIR__ . '/upgradelib.php');
+
     $dbman = $DB->get_manager();
 
     if ($oldversion < 2026031900) {
-
         $table = new xmldb_table('collabmatch_game');
 
         if (!$dbman->table_exists($table)) {
@@ -81,20 +80,15 @@ function xmldb_collabmatch_upgrade($oldversion) {
             $dbman->add_field($table, $field);
         }
 
-        $defaulttext = get_string('default_howitworks', 'mod_collabmatch');
-
-        $recordset = $DB->get_recordset('collabmatch', null, '', 'id, howitworkstext');
-        foreach ($recordset as $record) {
-            if (!isset($record->howitworkstext) || trim((string)$record->howitworkstext) === '') {
-                $updaterecord = new stdClass();
-                $updaterecord->id = $record->id;
-                $updaterecord->howitworkstext = $defaulttext;
-                $DB->update_record('collabmatch', $updaterecord);
-            }
-        }
-        $recordset->close();
+        collabmatch_upgrade_fill_missing_instructions();
 
         upgrade_mod_savepoint(true, 2026041000, 'collabmatch');
+    }
+
+    if ($oldversion < 2026121400) {
+        collabmatch_upgrade_repair_instruction_placeholder();
+
+        upgrade_mod_savepoint(true, 2026121400, 'collabmatch');
     }
 
     return true;

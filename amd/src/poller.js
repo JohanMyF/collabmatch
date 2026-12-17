@@ -99,16 +99,17 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                         currentState = serverState;
                         pollingStarted = true;
                         pollInProgress = false;
-                        return;
+                        return null;
                     }
 
                     if (statesDiffer(currentState, serverState)) {
                         window.location.reload();
-                        return;
+                        return null;
                     }
 
                     currentState = serverState;
                     pollInProgress = false;
+                    return null;
                 })
                 .catch(function(error) {
                     pollInProgress = false;

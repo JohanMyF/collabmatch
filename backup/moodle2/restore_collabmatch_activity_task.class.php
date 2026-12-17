@@ -33,7 +33,6 @@ require_once($CFG->dirroot . '/mod/collabmatch/backup/moodle2/restore_collabmatc
  * @package    mod_collabmatch
  */
 class restore_collabmatch_activity_task extends restore_activity_task {
-
     /**
      * Define any particular settings for this activity.
      */
@@ -45,7 +44,7 @@ class restore_collabmatch_activity_task extends restore_activity_task {
      * Define the restore steps for this activity.
      */
     protected function define_my_steps() {
-        $this->add_step(new restore_collabmatch_activity_structure_step('collabmatch_structure', 'collabmatch.xml'));
+        $this->add_step(new restore_collabmatch_structure_step('collabmatch_structure', 'collabmatch.xml'));
     }
 
     /**

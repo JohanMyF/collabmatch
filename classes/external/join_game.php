@@ -26,14 +26,13 @@ namespace mod_collabmatch\external;
 
 defined('MOODLE_INTERNAL') || die();
 
-require_once($CFG->libdir . '/externallib.php');
 require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
 
 use context_module;
-use external_api;
-use external_function_parameters;
-use external_single_structure;
-use external_value;
+use core_external\external_api;
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_value;
 use moodle_exception;
 
 /**
@@ -44,7 +43,6 @@ use moodle_exception;
  * @package mod_collabmatch
  */
 class join_game extends external_api {
-
     /**
      * Parameters definition.
      *
@@ -81,42 +79,51 @@ class join_game extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
+        require_capability('mod/collabmatch:play', $context);
 
         $gameid = (int)$params['gameid'];
 
-        $game = $DB->get_record(
-            'collabmatch_game',
-            ['id' => $gameid, 'collabmatchid' => $collabmatch->id],
-            '*',
-            MUST_EXIST
+        return \mod_collabmatch\player_lock::run(
+            $collabmatch->id,
+            [$USER->id],
+            static function () use ($collabmatch, $gameid): array {
+                global $DB, $USER;
+
+                $game = $DB->get_record(
+                    'collabmatch_game',
+                    ['id' => $gameid, 'collabmatchid' => $collabmatch->id],
+                    '*',
+                    MUST_EXIST
+                );
+
+                if ((int)$game->playerb !== (int)$USER->id) {
+                    throw new moodle_exception('notinvitedtothisgame', 'mod_collabmatch');
+                }
+
+                if ($game->status !== 'invited') {
+                    throw new moodle_exception('gamecannotbejoined', 'mod_collabmatch');
+                }
+
+                $transaction = $DB->start_delegated_transaction();
+
+                $game->status = 'active';
+                $game->timemodified = time();
+                $DB->update_record('collabmatch_game', $game);
+
+                // Update grades now that the invited learner has entered the game.
+                collabmatch_update_grades($collabmatch, $USER->id);
+
+                $transaction->allow_commit();
+
+                return [
+                    'success' => true,
+                    'gameid' => (int)$game->id,
+                    'status' => (string)$game->status,
+                    'currentturn' => (int)$game->currentturn,
+                    'message' => get_string('gamejoined', 'mod_collabmatch'),
+                ];
+            }
         );
-
-        if ((int)$game->playerb !== (int)$USER->id) {
-            throw new moodle_exception('notinvitedtothisgame', 'mod_collabmatch');
-        }
-
-        if ($game->status !== 'invited') {
-            throw new moodle_exception('gamecannotbejoined', 'mod_collabmatch');
-        }
-
-        $transaction = $DB->start_delegated_transaction();
-
-        $game->status = 'active';
-        $game->timemodified = time();
-        $DB->update_record('collabmatch_game', $game);
-
-        // Update grades now that the invited learner has entered the game.
-        collabmatch_update_grades($collabmatch, $USER->id);
-
-        $transaction->allow_commit();
-
-        return [
-            'success' => true,
-            'gameid' => (int)$game->id,
-            'status' => (string)$game->status,
-            'currentturn' => (int)$game->currentturn,
-            'message' => get_string('gamejoined', 'mod_collabmatch'),
-        ];
     }
 
     /**

@@ -46,8 +46,10 @@ define(['core/ajax', 'core/notification', 'core/str'], function(Ajax, Notificati
 
             e.preventDefault();
 
+            var strings;
+            var originalText;
             stringpromise.then(function(results) {
-                var strings = {
+                strings = {
                     title: results[0],
                     invaliduser: results[1],
                     sending: results[2],
@@ -59,40 +61,41 @@ define(['core/ajax', 'core/notification', 'core/str'], function(Ajax, Notificati
 
                 if (!inviteeuserid) {
                     Notification.alert(strings.title, strings.invaliduser, strings.ok);
-                    return;
+                    return null;
                 }
 
                 if (button.disabled) {
-                    return;
+                    return null;
                 }
 
                 button.disabled = true;
-                var originalText = button.textContent;
+                originalText = button.textContent;
                 button.textContent = strings.sending;
 
-                Ajax.call([{
+                return Ajax.call([{
                     methodname: 'mod_collabmatch_invite_player',
                     args: {
                         cmid: cmid,
                         inviteeuserid: inviteeuserid
                     }
-                }])[0]
-                    .then(function(response) {
-                        if (response && response.success) {
-                            window.location.reload();
-                            return;
-                        }
-
-                        button.disabled = false;
-                        button.textContent = originalText;
-                        Notification.alert(strings.title, strings.invitationnotsent, strings.ok);
-                    })
-                    .catch(function(error) {
-                        button.disabled = false;
-                        button.textContent = originalText;
-                        Notification.exception(error);
-                    });
+                }])[0];
+            }).then(function(response) {
+                if (originalText === undefined) {
+                    return null;
+                }
+                if (response && response.success) {
+                    window.location.reload();
+                    return null;
+                }
+                button.disabled = false;
+                button.textContent = originalText;
+                Notification.alert(strings.title, strings.invitationnotsent, strings.ok);
+                return null;
             }).catch(function(error) {
+                if (originalText !== undefined) {
+                    button.disabled = false;
+                    button.textContent = originalText;
+                }
                 Notification.exception(error);
             });
         });

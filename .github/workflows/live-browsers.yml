@@ -1,0 +1,441 @@
+name: CollabMatch live multiplayer
+on:
+  push:
+    branches: [behat-testing, refactoring, accessibility-testing, endurace-testing]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Charlie in Chromium and Johnny in Firefox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: testroot
+          MARIADB_DATABASE: moodle
+          MARIADB_USER: moodle
+          MARIADB_PASSWORD: disposable
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: moodle/moodle
+          ref: MOODLE_502_STABLE
+          path: moodle
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, dom, gd, iconv, intl, mbstring, mysqli, simplexml, soap, sodium, xml, xmlreader, xmlwriter, zip, exif
+          ini-values: max_input_vars=5000, memory_limit=512M
+          coverage: none
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install the two browser engines
+        run: |
+          npm install --no-audit --no-fund playwright@1.56.1 axe-core@4.10.3
+          npx playwright install --with-deps chromium firefox
+      - name: Set and verify UTF-8 on the disposable Moodle database
+        env:
+          DB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          db() {
+            docker exec -e MYSQL_PWD=disposable "$DB_CONTAINER" mariadb -umoodle --batch --skip-column-names moodle -e "$1"
+          }
+          settings="SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()"
+          echo "Before: $(db "$settings")" | tee evidence/database.txt
+          db "ALTER DATABASE moodle CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+          after=$(db "$settings")
+          echo "After: $after" | tee -a evidence/database.txt
+          [[ "$after" == $'utf8mb4\tutf8mb4_unicode_ci' ]]
+      - name: Install an isolated Moodle 5.2 site with this plugin
+        working-directory: moodle
+        run: |
+          mkdir -p public/mod/collabmatch
+          rsync -a --exclude='.git' --exclude='.github' ../plugin/ public/mod/collabmatch/
+          composer install --no-dev --no-interaction --prefer-dist --no-progress
+          installer=admin/cli/install.php
+          if [ ! -f "$installer" ]; then installer=public/admin/cli/install.php; fi
+          php "$installer" --non-interactive --agree-license --lang=en \
+            --wwwroot=http://127.0.0.1:8090 --dataroot="$RUNNER_TEMP/site-data" \
+            --dbtype=mariadb --dbhost=127.0.0.1 --dbname=moodle --dbuser=moodle --dbpass=disposable \
+            --fullname="CollabMatch laboratory" --shortname=Lab --adminuser=admin \
+            --adminpass="Aa1!$(openssl rand -hex 18)" --adminemail=admin@example.com
+      - name: Prepare two enrolled learners and one untimed activity
+        run: |
+          pass="Aa1!$(openssl rand -hex 15)"
+          echo "::add-mask::$pass"
+          echo "LEARNER_PASS=$pass" >> "$GITHUB_ENV"
+          export LEARNER_PASS="$pass"
+          cat > fixture.php <<'PHP'
+          <?php
+          define('CLI_SCRIPT', true);
+          require __DIR__ . '/moodle/public/config.php';
+          require_once($CFG->dirroot . '/course/lib.php');
+          require_once($CFG->dirroot . '/course/modlib.php');
+          require_once($CFG->dirroot . '/user/lib.php');
+          \core\session\manager::set_user(get_admin());
+          set_config('enabled', 0, 'tool_usertours');
+          set_config('noemailever', 1);
+          $course = create_course((object)[
+              'fullname' => 'Animal science', 'shortname' => 'C1', 'category' => 1,
+              'visible' => 1, 'format' => 'topics',
+          ]);
+          $manual = enrol_get_plugin('manual');
+          $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
+          $role = $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+          $learnerpass = getenv('LEARNER_PASS');
+          if (!$learnerpass) {
+              throw new RuntimeException('Missing temporary learner password.');
+          }
+          foreach (['charlie' => 'Brown', 'johnny' => 'Bravo'] as $name => $surname) {
+              $id = user_create_user((object)[
+                  'username' => $name, 'firstname' => ucfirst($name), 'lastname' => $surname,
+                  'email' => $name . '@example.com', 'confirmed' => 1, 'auth' => 'manual',
+                  'mnethostid' => $CFG->mnet_localhost_id, 'password' => $learnerpass,
+              ], true);
+              $user = $DB->get_record('user', ['id' => $id], '*', MUST_EXIST);
+              if (!$user->confirmed || $user->suspended || $user->auth !== 'manual') {
+                  throw new RuntimeException("Unexpected account settings for $name.");
+              }
+              if (!validate_internal_user_password($user, $learnerpass)) {
+                  echo "Initial password was not set correctly for $name. Setting via Moodle's manual auth plugin.\n";
+                  get_auth_plugin('manual')->user_update_password($user, $learnerpass);
+                  $user = $DB->get_record('user', ['id' => $id], '*', MUST_EXIST);
+                  if (!validate_internal_user_password($user, $learnerpass)) {
+                      throw new RuntimeException("Test account setup failed for $name.");
+                  }
+              }
+              echo "Verified synthetic account for $name.\n";
+              $manual->enrol_user($instance, $id, $role);
+          }
+          $cm = add_moduleinfo((object)[
+              'course' => $course->id, 'modulename' => 'collabmatch',
+              'module' => $DB->get_field('modules', 'id', ['name' => 'collabmatch'], MUST_EXIST),
+              'section' => 0, 'visible' => 1, 'groupmode' => 0, 'groupingid' => 0,
+              'name' => 'Animal groups', 'intro' => 'Take turns.', 'introformat' => FORMAT_HTML,
+              'prompttext' => 'Match each animal to its group.', 'targetzones' => "Bird\nMammal",
+              'matchpairs' => "Owl|Bird\nOtter|Mammal", 'grade' => 100, 'passingpercentage' => 50,
+              'howitworkstext' => 'Take turns.', 'timerenabled' => 0, 'timeseconds' => 60,
+          ], $course);
+          file_put_contents(__DIR__ . '/courseid.txt', (string)$course->id);
+          file_put_contents(__DIR__ . '/cmid.txt', (string)$cm->coursemodule);
+          PHP
+          php fixture.php
+      - name: Test invitation, acceptance, handover and final scores without manual refresh
+        run: |
+          mkdir -p evidence
+          php -S 127.0.0.1:8090 -t moodle/public >server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for attempt in {1..20}; do
+            if curl -fs http://127.0.0.1:8090/login/index.php -o /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8090/login/index.php -o /dev/null
+          cat > live.cjs <<'JS'
+          const {chromium, firefox} = require('playwright');
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const base = 'http://127.0.0.1:8090';
+          const game = base + '/mod/collabmatch/view.php?id=' + fs.readFileSync('cmid.txt', 'utf8').trim();
+          const engines = [], pages = [];
+          const log = message => {
+              message = message.replaceAll(process.env.LEARNER_PASS, '[masked]');
+              console.log(message);
+              fs.appendFileSync('evidence/run.txt', message + '\n');
+          };
+          async function login(engine, username) {
+              const browser = await engine.launch();
+              engines.push(browser);
+              const page = await browser.newPage({viewport: {width: 1360, height: 940}});
+              pages.push([username, page]);
+              page.setDefaultTimeout(30000);
+              page.on('pageerror', e => log(username + ' JS error: ' + e.message));
+              log('Opening Moodle for ' + username + ' in ' + engine.name());
+              const course = base + '/course/view.php?id=' + fs.readFileSync('courseid.txt', 'utf8').trim();
+              await page.goto(course, {waitUntil: 'load'});
+              await page.locator('#loginbtn').waitFor();
+              await page.waitForFunction(() => document.querySelector('#login input[name=logintoken]')?.value.length > 0);
+              const cookies = await page.context().cookies(base);
+              assert.ok(cookies.some(c => c.name.startsWith('MoodleSession')), 'Moodle session cookie missing');
+              log(username + ': login form and session cookie present.');
+              // Wait for the Moodle page and its JavaScript modules to finish initialising.
+              await page.waitForLoadState('networkidle', {timeout: 10000}).catch(() => log('Page still has background traffic'));
+              await page.waitForFunction(() => !window.M?.util?.pending_js?.length);
+              const loginForm = page.locator('form#login');
+              const user = loginForm.locator('input[name="username"]:visible');
+              const password = loginForm.locator('input[name="password"]:visible');
+              await user.fill(username);
+              await user.press('Tab');
+              await password.focus();
+              await password.fill('');
+              // Use keyboard events, without logging typed characters or request bodies.
+              for (const character of process.env.LEARNER_PASS) {
+                  await page.keyboard.type(character, {delay: 45});
+              }
+              await password.press('Tab');
+              const check = await loginForm.evaluate((form, expected) => {
+                  const data = new FormData(form);
+                  const values = data.getAll('password');
+                  return {
+                      correctUser: data.get('username') === expected.name,
+                      count: values.length,
+                      correctValue: values.length === 1 && values[0] === expected.value,
+                      tokenPresent: Boolean(data.get('logintoken'))
+                  };
+              }, {name: username, value: process.env.LEARNER_PASS});
+              assert.ok(check.correctUser, 'Form username changed during page setup');
+              assert.equal(check.count, 1, 'Expected one password entry in the form');
+              assert.ok(check.correctValue, 'Form password changed before submission');
+              assert.ok(check.tokenPresent, 'Login form token missing');
+              log(username + ': form checks passed before submission.');
+              const [submitted] = await Promise.all([
+                  page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/login/index.php'),
+                  page.waitForURL(url => url.pathname !== '/login/index.php' || url.searchParams.has('loginredirect'),
+                      {waitUntil: 'domcontentloaded'}),
+                  loginForm.locator('#loginbtn').click()
+              ]);
+              const contentType = submitted.headers()['content-type'] || '';
+              if (contentType.includes('application/x-www-form-urlencoded')) {
+                  const fields = new URLSearchParams(submitted.postData() || '');
+                  const values = fields.getAll('password');
+                  const state = !values.length ? 'absent' : values.length > 1 ? 'multiple' :
+                      !values[0] ? 'empty' : values[0] === process.env.LEARNER_PASS ? 'matches' : 'different';
+                  log(username + ': submitted password field status = ' + state);
+              }
+              const path = new URL(page.url()).pathname;
+              log(username + ' reached ' + path);
+              if (path.startsWith('/login/')) {
+                  const alerts = await page.locator('#loginerrormessage, .alert-danger, [role=alert], .errormessage').allInnerTexts();
+                  throw new Error(username + ' returned to login. ' + (alerts.join(' ').slice(0, 420) || 'See login screenshot.'));
+              }
+              await page.locator('#user-menu-toggle, .usermenu .dropdown-toggle').first().waitFor();
+              log(username + ' signed in using ' + engine.name());
+              return page;
+          }
+          const see = (page, text) => page.getByText(text, {exact: true}).first().waitFor({state: 'visible'});
+          const button = (page, name) => page.getByRole('button', {name, exact: true});
+          const form = page => page.locator('#collabmatch-move-form');
+          // Observe an actual polling response before the other player acts.
+          async function ready(page) {
+              const response = await page.waitForResponse(r =>
+                  r.url().includes('/lib/ajax/service.php') &&
+                  (r.request().postData() || '').includes('mod_collabmatch_get_state'));
+              const data = await response.json();
+              assert.ok(data.some(row => !row.error && row.data && 'hasgame' in row.data), 'State polling failed');
+          }
+          const results = [], keys = [], problems = [];
+          const axe = require('axe-core');
+          const scope = '.collabmatch-min';
+          const tags = ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'];
+          async function scan(stage, name, page) {
+              const label = stage + ' / ' + name;
+              try {
+                  await page.locator(scope).waitFor({state:'visible'});
+                  await page.addScriptTag({content: axe.source});
+                  const data = await page.evaluate(async ({scope,tags}) => {
+                      const root = document.querySelector(scope);
+                      if (!root) throw Error('Missing activity region');
+                      const focus = document.activeElement;
+                      const report = await window.axe.run(root, {
+                          runOnly: {type:'tag', values:tags}, resultTypes:['violations','incomplete']
+                      });
+                      return {browser:navigator.userAgent, focus:focus.tagName + '#' + focus.id,
+                          passedRules: report.passes.length, violations:report.violations, review:report.incomplete};
+                  }, {scope,tags});
+                  results.push({label,...data});
+                  log(label + ': axe flagged ' + data.violations.length + ' rules, manual review ' + data.review.length);
+              } catch (err) {
+                  problems.push(label + ' scan failed: ' + err.message);
+              }
+          }
+          async function reach(page, selector, label) {
+              const target = page.locator(selector);
+              await target.waitFor({state:'visible',timeout:8000});
+              for (let n=1;n<=80;n++) {
+                  await page.keyboard.press('Tab');
+                  if (await target.evaluate(el => el === document.activeElement)) {
+                      keys.push(label + ' reached with Tab (' + n + ' presses)');
+                      await page.screenshot({path:'evidence/focus-' + label + '.png'});
+                      return;
+                  }
+              }
+              throw Error('Tab did not reach ' + label + ' within 80 presses');
+          }
+          async function keyboardAction(page, selector, label, fallback, choose) {
+              try {
+                  await reach(page,selector,label);
+                  if (choose) {
+                      const control = page.locator(selector);
+                      const index = await control.evaluate((el,value) =>
+                          Array.from(el.options).findIndex(option => option.label === value),choose);
+                      assert.ok(index >= 0, 'Option missing');
+                      await page.keyboard.press('Home');
+                      for (let i=0;i<index;i++) await page.keyboard.press('ArrowDown');
+                      assert.equal(await control.inputValue(),choose);
+                  } else {
+                      await page.keyboard.press('Enter');
+                  }
+                  keys.push(label + (choose ? ' selected ' + choose : ' activated with Enter'));
+              } catch (err) {
+                  problems.push(label + ': ' + err.message + ' (used original interaction to continue)');
+                  await fallback();
+              }
+          }
+          function report() {
+              const flags = results.reduce((n,r)=>n+r.violations.length,0);
+              const summary = ['# CollabMatch accessibility review', '',
+                  'Commit ' + process.env.GITHUB_SHA + ' · axe-core ' + axe.version,
+                  'Untimed two-player game | Chromium and Firefox | Activity region only',
+                  '', 'Screens scanned: ' + results.length + '/10. Flagged rule occurrences: ' + flags +
+                  '. Test or keyboard problems: ' + problems.length + '.',
+                  '', '| Stage and player | Rules flagged | Review manually | Focus before scan |',
+                  '|---|---:|---:|---|',
+                  ...results.map(r=>'| '+r.label+' | '+r.violations.length+' | '+r.review.length+' | '+r.focus+' |'),
+                  '', '## Keyboard checks', ...keys.map(k=>'- '+k),
+                  '', '## Problems', ...problems.map(p=>'- '+p.slice(0,300)),
+                  '', '## Rule details'];
+              for (const r of results) for (const [kind,list] of [['Flagged',r.violations],['Review',r.review]]) {
+                  for (const issue of list) summary.push('- '+r.label+' · '+kind+' · ['+issue.id+']('+issue.helpUrl+') '+issue.help+' ('+issue.nodes.length+' elements)');
+              }
+              summary.push('', 'A rule can recur across screens. Review incomplete checks and focus screenshots manually.',
+                  'Check screen reader announcements after reloads, help reading time, timed turns, zoom and teacher forms separately. This report cannot certify compliance.');
+              const md = summary.join('\n')+'\n';
+              fs.writeFileSync('evidence/accessibility.md',md);
+              fs.writeFileSync('evidence/accessibility.json',JSON.stringify({commit:process.env.GITHUB_SHA,axe:axe.version,tags,scope,results,keys,problems},null,2));
+              if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+              if (flags || problems.length || results.length!==10) {
+                  log('Accessibility review required. See accessibility.md and accessibility.json.');
+                  process.exitCode=1;
+              }
+          }
+
+          async function photos(stage) {
+              const shots = await Promise.allSettled(pages.map(async ([name, page]) => {
+                  const path = 'evidence/' + stage + '-' + name + '.png';
+                  await page.screenshot({path, fullPage: true, timeout: 10000,
+                      mask: [page.locator('#password, input[type=password]')]});
+                  log('Saved ' + path);
+              }));
+              const failed = shots.filter(result => result.status === 'rejected');
+              log(stage + ': saved ' + (shots.length - failed.length) + ' of ' + shots.length + ' open screens.');
+              if (stage !== 'failure') {
+                  for (const [name,page] of pages) await scan(stage,name,page);
+              }
+              if (failed.length) throw failed[0].reason;
+          }
+          async function turn(active, waiting) {
+              await see(active, 'Your turn');
+              await form(active).waitFor({state: 'visible'});
+              await see(waiting, 'Waiting for the other learner to complete the next move.');
+              assert.equal(await form(waiting).count(), 0, 'Waiting player has a move form');
+              await Promise.all([ready(active), ready(waiting)]);
+          }
+          async function move(page, animal, group) {
+              const who = animal === 'Owl' ? 'Charlie' : 'Johnny';
+              for (const [key,value] of [['item',animal],['zone',group]]) {
+                  const sel = '#collabmatch-' + key + '-select';
+                  await keyboardAction(page, sel, who+'-'+key, () => page.locator(sel).selectOption({label:value}), value);
+              }
+              await keyboardAction(page, '.collabmatch-submit-btn', who+'-submit', () => button(page, 'Submit move').click());
+          }
+          async function run() {
+              const c = await login(chromium, 'charlie');
+              const j = await login(firefox, 'johnny');
+              // Johnny visits first so Charlie can find him in the recent visitors list.
+              if (j.url() !== game) await j.goto(game);
+              await ready(j);
+              await c.goto(game);
+              await see(c, 'Johnny Bravo');
+              await ready(c);
+              await photos('01-ready');
+              log('Charlie invites Johnny. Waiting for the invitation in Firefox.');
+              await keyboardAction(c, '[data-invite-userid]', 'Charlie-invite', () => button(c, 'Invite').click());
+              await see(c, 'Game progress');
+              await see(j, 'Pending invitations');
+              await button(j, 'Join game').waitFor();
+              await Promise.all([ready(c), ready(j)]);
+              await photos('02-invited');
+              log('Johnny joins. Waiting for the first turn in Chromium.');
+              await keyboardAction(j, '[data-join-gameid]', 'Johnny-join', () => button(j, 'Join game').click());
+              await turn(c, j);
+              await photos('03-charlie-turn');
+              log('Charlie plays Owl -> Bird. Waiting for the move in Firefox.');
+              await move(c, 'Owl', 'Bird');
+              await turn(j, c);
+              await see(j, 'Charlie Brown: Owl -> Bird');
+              await photos('04-johnny-turn');
+              log('Johnny deliberately plays Otter -> Bird. Waiting for both results.');
+              await move(j, 'Otter', 'Bird');
+              await Promise.all([
+                  see(c, 'Game Over! Charlie Brown scored 1 and Johnny Bravo scored 0. You won!'),
+                  see(j, 'Game Over! Johnny Bravo scored 0 and Charlie Brown scored 1. You lost.')
+              ]);
+              for (const [, page] of pages) assert.equal(await form(page).count(), 0);
+              await photos('05-results');
+              log('PASS: Both learners saw the correct result. The test never refreshed either page.');
+          }
+          run().catch(async error => {
+              process.exitCode = 1;
+              log('FAIL: ' + error.message);
+              await photos('failure').catch(e => log('Screenshot error: ' + e.message));
+          }).finally(async () => {
+              report();
+              await Promise.allSettled(engines.map(b => b.close()));
+          });
+          JS
+          if ! node live.cjs; then
+            if grep -q "^PASS:" evidence/run.txt; then exit 1; fi
+            cat > reason.php <<'PHP'
+          <?php
+          define('CLI_SCRIPT', true);
+          require __DIR__ . '/moodle/public/config.php';
+          $rows = $DB->get_records('logstore_standard_log',
+              ['eventname' => '\core\event\user_login_failed'], 'id DESC', 'id, other', 0, 2);
+          if (!$rows) {
+              echo "No login failure recorded in Moodle's standard log.\n";
+          }
+          foreach ($rows as $row) {
+              $info = json_decode($row->other, true);
+              if (!is_array($info)) {
+                  $info = @unserialize($row->other, ['allowed_classes' => false]);
+              }
+              $reason = $info['reason'] ?? null;
+              $labels = [];
+              foreach (get_defined_constants() as $key => $value) {
+                  if (str_starts_with($key, 'AUTH_LOGIN_') && (string)$value === (string)$reason) {
+                      $labels[] = $key;
+                  }
+              }
+              echo "Moodle login reason: " . (is_numeric($reason) ? (int)$reason : 'unknown') .
+                  ' ' . implode(', ', $labels) . PHP_EOL;
+          }
+          PHP
+            php reason.php | tee evidence/login-reason.txt
+            exit 1
+          fi
+      - name: Keep paired screenshots and progress report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Charlie-and-Johnny
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 30

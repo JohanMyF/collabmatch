@@ -22,8 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Define the complete CollabMatch structure for backup.
  *
@@ -32,8 +30,7 @@ defined('MOODLE_INTERNAL') || die();
  *
  * @package    mod_collabmatch
  */
-class backup_collabmatch_activity_structure_step extends backup_activity_structure_step {
-
+class backup_collabmatch_structure_step extends backup_activity_structure_step {
     /**
      * Define the structure for the backup file.
      *
@@ -49,14 +46,16 @@ class backup_collabmatch_activity_structure_step extends backup_activity_structu
             'matchpairs',
             'grade',
             'passingpercentage',
+            'timerenabled',
+            'timeseconds',
+            'howitworkstext',
             'timecreated',
             'timemodified',
         ]);
 
         $collabmatch->set_source_table('collabmatch', ['id' => backup::VAR_ACTIVITYID]);
 
-        // Intro files are not annotated here yet.
-        // This keeps duplication safe for plain-text descriptions.
+        $collabmatch->annotate_files('mod_collabmatch', 'intro', null);
 
         return $this->prepare_activity_structure($collabmatch);
     }

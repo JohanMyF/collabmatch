@@ -116,6 +116,7 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                     }
 
                     // Quiet failure: another browser may already have advanced the turn.
+                    return null;
                 })
                 .catch(function(error) {
                     var message = '';

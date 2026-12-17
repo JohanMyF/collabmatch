@@ -35,6 +35,102 @@ jobs:
           path: plugin
           persist-credentials: false
 
+      - name: Verify RC1 against the sandbox package manifest
+        if: github.ref == 'refs/heads/endurace-testing' && github.event_name == 'push'
+        run: |
+          if ! grep -Fq '$plugin->version = 2026121700;' plugin/version.php; then
+            echo 'RC1 manifest does not apply to this version.'
+            exit 0
+          fi
+          python3 - <<'PYTHON'
+          import hashlib, json, os, pathlib, subprocess
+          expected = json.loads(r'''{
+            "CHANGELOG.md": "de7313d8675515b94175b1c8438a16ea895bca8c886d83b8a06cc0c5778d63dc",
+            "README.md": "e7363ef6fa17500062ce7370d46ae6d2b84b869a118290a1b756e5216af64b94",
+            "amd/build/delayed_reveal.min.js": "7fe11c8fb07f5f6a4565cfe09fd5b34023cd3db3c75c40e30b77451ef7df2262",
+            "amd/build/delayed_reveal.min.js.map": "3fbd8cea2c66cdde155a81f48fd8101ad00f268f9c1e5dc3f885c68817eed0e8",
+            "amd/build/help_panel.min.js": "43d06b4943a18d55991e7f66d354d1763bbe0e24645683de70577bca2db9fddf",
+            "amd/build/help_panel.min.js.map": "2bbf80626abb004645bebd35156ab645394924216d4ffd534c1dffed7d4ad44e",
+            "amd/build/invite_sender.min.js": "fe6701f9e1bb13597635cfe4570d4ddf72c0616575d4117dc3d9ecc0738d2555",
+            "amd/build/invite_sender.min.js.map": "dbd68a7a5b2015a1f2711d5402a867b028ef56a254469bff9eddacb519083515",
+            "amd/build/join_handler.min.js": "765d8b84fd6a77926789dcdd24f0f6af02b9c243253d0b53cb9592ef3e20e5fd",
+            "amd/build/join_handler.min.js.map": "d0ae0b1a9afc98393a6515aef3cfde829c10021cec69ac17fd93c8ef2fcc90c0",
+            "amd/build/move_submitter.min.js": "3e76d9d0c500040b79232c56d12bc0f0bd264e68d0a8b1c087dc6b1f6cea36a2",
+            "amd/build/move_submitter.min.js.map": "a3f2043a9aac6b37ccadf9d738cc1ba388d31e3432bfad9ab8327cef341e0816",
+            "amd/build/poller.min.js": "ab65bb936edaf8c973e8973e38017759ff5801fe11fe8e9c9c772ee924ff8c40",
+            "amd/build/poller.min.js.map": "d7a00b5ab65cd5a21cac4f43f81572f967972247b5b1ace7a5a03aa13ce278c4",
+            "amd/build/start_single_player.min.js": "11fbb12ff54845fa3cbdce09bf19b687e930faa933ba5ed07685c01336e22ad1",
+            "amd/build/start_single_player.min.js.map": "26efdf09667135e326be19d37bf50492b0e99774737c150d413f3ccd5b4b9a4b",
+            "amd/build/timer_circle.min.js": "d77808feede5540efc2363615993dc400da1464116ac80d9cb38a05240a8d794",
+            "amd/build/timer_circle.min.js.map": "9e3e08cfdc33c6d1952dc413ca61e8e97f2bb7faa4757d16c3c9817d206169b5",
+            "amd/src/delayed_reveal.js": "c7f20bc364c1d3ada380db70f453c95ed73caa46e5abe6746298241b17acdbb4",
+            "amd/src/help_panel.js": "debabd1a06622c96fe022b73530a5b4c0040c28e3979279327a253d5e81746ce",
+            "amd/src/invite_sender.js": "19c2e0d0501b2d43638ec6e521f11a8eb2705708dbceb998347af3328ae23d4d",
+            "amd/src/join_handler.js": "26ff50d4c111987e2acac8ba9f84dcfafe36ee6b935b4e7d5e130912dfbc5d13",
+            "amd/src/move_submitter.js": "841acd4a2bc37ce848a6cd394b557b5285dfb08686e3cdad8651123ab5bc987d",
+            "amd/src/poller.js": "78e1731399ca03faf6078412a10d9e8a10d9474ecc9c2cb53c556ad8cb168907",
+            "amd/src/start_single_player.js": "b38236bc197b69b14e4a9fad9772eba6713f9dfa1dea05a05bb04949054f4f09",
+            "amd/src/timer_circle.js": "dbd3915c4d33aa86ba6645a19242492007209a414a084cf14a704cbd99dbfc0c",
+            "backup/moodle2/backup_collabmatch_activity_task.class.php": "19a5910a6f7789aae4060a5673e987c86dde6d8cb3d2c64ddfe337f4b68678e2",
+            "backup/moodle2/backup_collabmatch_stepslib.php": "e8da71dca7b0a68ba5ecd0a4b018fcaa76e1470e057bf3fe50a27e5ac8c6ab48",
+            "backup/moodle2/restore_collabmatch_activity_task.class.php": "99c1c9376bd519e720beb2bfd55d5a95456e79fcc0006cac1f237e87ce59ab3e",
+            "backup/moodle2/restore_collabmatch_stepslib.php": "f78a93dcb30c068947b6afb9bcc7949a722fa080de8fd609666af3eec4a5e8a2",
+            "classes/event/course_module_viewed.php": "d4b23f45169e4d50e2e6d2ca6645adbe77b7ce15727434c64d45c7ebf36b2025",
+            "classes/external/expire_turn.php": "67fea78c65a490897ad5c69560caae47aaf4733b401e586892c2a37343573448",
+            "classes/external/get_state.php": "3d325e4d972f9141acf1d4486ea3c2e82be9d156ad35c73d4e2e04eed15e3681",
+            "classes/external/invite_player.php": "ecab5fd6944d1083e9517bfba2414264c192898d68261929731e3cd765983059",
+            "classes/external/join_game.php": "3a78390fa970e7fc380a0ccad21111c1503ead4f35d12c94a42f8bf7f4391bb2",
+            "classes/external/start_single_player.php": "d24f648736c8eb1106d3e9ebcf491f1b21fa3d0a3280826119ce4e706b04fe3c",
+            "classes/external/submit_move.php": "fb6fb8a07c9d3084468e1292e2a1251456e375f559d86be40181dad4b7a7a8bd",
+            "classes/player_lock.php": "fd2e4cb616a4fad4312ede11661306acf2bbe42c549b215ac43105f224c4ddb7",
+            "classes/privacy/provider.php": "a304e527c26657e9739b652f9bfe224abb233e3ba721ede9dc8b0bcbee11e09b",
+            "classes/task/cleanup_stale_games.php": "9af2e7909cc4c1155a35f5b6519b504921759474b92bca41f60d20c169d0fcd5",
+            "db/access.php": "04e2e9ee024dd8e55533aa1071ee4633a6f4b2ee367d18785d1c11ead0a03bfb",
+            "db/install.xml": "622f374cb0f4334df7a13054e723a430c2aedec2cca2fb152befedfcd62bfd89",
+            "db/messages.php": "146c1ae292729b8ab3b806cb5af895341674525bbf4778aa5bb567a874d0657a",
+            "db/services.php": "2f2de1632bec8160c2ad59c7858a015d0cb3f4dd58f5d5ce6744b61673e74ad0",
+            "db/tasks.php": "7e65fa384e83b7434f0c9cf224d050bda4dec330172f9eb3b9c6ba267b56c905",
+            "db/upgrade.php": "10bb61ed19373f38e379d8654a9c2ceb76684da421c12f00426f55be2357847a",
+            "db/upgradelib.php": "ba63121df887bac1e13259976c9ba2b16aaf0f8b645204937470dbbd91fb15f9",
+            "index.php": "01f1473498b976518e1b42680d6a52d0550851e2db88cbc5d2700f3b529fd071",
+            "lang/en/collabmatch.php": "d0d2b328a5f432d6925d5c10e5ba1ef911689b1e717ec83264b1eac50670a45e",
+            "lib.php": "ca4a479dadef7b413dd9d343faefa6e6c81d857966a0b55fb52eb2db87fd0d50",
+            "mod_form.php": "3e9f37ce5ab3d805d8a1464461778b49f5d9122b1c5ab0677a0694bc2ea07dbb",
+            "pix/icon.svg": "1681a9f9a21fe5ca63c1a58298d56864097f2c78ba514d60c8ca2a97c48c5a85",
+            "renderer.php": "1cebf0556b5803a91c97fb43fe335f10b76be3653c5fffee777061971865d3f3",
+            "styles.css": "ed14616840464627170607c9ad4b789771565241eec0cd4f382ae5455b4ff943",
+            "tests/activity_isolation_test.php": "92da6827e9053b467e3fa586695d09dae3d8e77651e1ee6325e95566495c3346",
+            "tests/backup_restore_test.php": "55dd656c4bd4ed0a483a81da546ced0313a199833d9bbde0d3631c20c7e13cbb",
+            "tests/behat/multiplayer_game.feature": "86cb887cf11bbd0f75123fa8504bb230993d954111de9f05b19c16ceeaac16f4",
+            "tests/behat/solo_game.feature": "6355d04027d671ba8722a3f394182e15e2455a85f7999fd3a63911c87c84dd0e",
+            "tests/behat/teacher_form.feature": "73315fec2403f2171da22284c182eac5110a14883f68bb7d1d48e8a90559f874",
+            "tests/bulk_grading_test.php": "1920fa34253174aebf612aab68cb958191a8795017f13f739b23f34f167a2fae",
+            "tests/endurance_test.php": "99df761fa14089b2136a89963ced13bba85db685636495a665841a4a26610225",
+            "tests/fixtures/privacy_records.php": "77fd68e186eb4a26f737d36fd5fd6b0df9096c88a2e6b5664f790721f11348f9",
+            "tests/generator/lib.php": "9474300b4fc24bbc39a5173a8863e0c80b7dd8cf892171baed3db67b38c03c71",
+            "tests/multiplayer_test.php": "8d23f0d26341f86c8fdc34548de0e8b05c0df7c689f4e2df5196fd6ea7029bf0",
+            "tests/play_permission_test.php": "8f168efb332511d6993906d58bf4e3b8f16c76b0872dc9332b643fe678b1487e",
+            "tests/privacy_test.php": "0531317dcf570bcdbd4d20278ed64d6949e9740a6f91215dc20a8e797bd80a5d",
+            "tests/privacy_userlist_test.php": "bab6415ffc2daf67b18723f8b846bc60a0ae40d90f86cb33e32ffeaa6c8383f4",
+            "tests/scoring_test.php": "bbcfb71ac99b1cf146e7a9f431c4c2afa39d3a34e495604d8c77bc2183f9f078",
+            "tests/upgrade_test.php": "65177f56f1690973da4e9e9667ff0f22e017e9568c10a823950d35d0438fb433",
+            "version.php": "7029d5eb9788a24475235a8f21be8bb8e6fc074e8e66a1c872324b47c7c495de",
+            "view.php": "87c0c2551555bb7109859a30dcb5f185bbc9ae44002e14d49c0ae6b4fa55619d"
+          }''')
+          sha = os.environ['GITHUB_SHA']
+          def git(*args):
+              return subprocess.check_output(['git','-C','plugin',*args])
+          paths = git('ls-tree','-r','--name-only','-z',sha).decode().split('\0')
+          actual = {p:hashlib.sha256(git('show',sha+':'+p)).hexdigest() for p in paths if p and not p.startswith('.github/')}
+          bad = sorted(k for k in set(actual)|set(expected) if actual.get(k)!=expected.get(k))
+          if bad:
+              raise SystemExit('RC1 content mismatch. Hold installation. Check: '+', '.join(bad))
+          summary = f'### RC1 contents match · {len(actual)} files\n\nCommit `{sha}`\n\nPrepared ZIP SHA-256 `3c7fd45e07ff98871e7d288c06517ab0d0eb5a92e32985b3f0313d6ba05cf827`\n'
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(summary)
+          PYTHON
+
       - name: Set up PHP 8.3
         uses: shivammathur/setup-php@v2
         with:
@@ -90,3 +186,71 @@ jobs:
       - name: 8. Grunt - JavaScript and CSS
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: moodle-plugin-ci grunt --max-lint-warnings 0
+        
+      - name: 9. Rebuild and collect JavaScript files
+        id: collect
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -e
+
+          echo "Preparing Moodle JavaScript build environment"
+
+          cd "$GITHUB_WORKSPACE/moodle"
+
+          if [ -f "$HOME/.nvm/nvm.sh" ]; then
+            source "$HOME/.nvm/nvm.sh"
+            nvm use
+          fi
+
+          echo "Node version:"
+          node --version
+
+          echo "Rebuilding Collaborative Match JavaScript"
+
+          ./node_modules/.bin/grunt amd --root=public/mod/collabmatch
+
+          echo "Collecting newly generated files"
+
+          BUILDDIR="$GITHUB_WORKSPACE/moodle/public/mod/collabmatch/amd/build"
+          EXPORTDIR="$GITHUB_WORKSPACE/export/amd/build"
+
+          mkdir -p "$EXPORTDIR"
+
+          cp "$BUILDDIR"/*.min.js "$EXPORTDIR/"
+          cp "$BUILDDIR"/*.min.js.map "$EXPORTDIR/"
+
+          echo "Files ready for download:"
+          ls -lh "$EXPORTDIR"
+
+          for SRC in "$GITHUB_WORKSPACE"/plugin/amd/src/*.js
+          do
+            NAME=$(basename "$SRC" .js)
+            test -s "$EXPORTDIR/$NAME.min.js"
+            test -s "$EXPORTDIR/$NAME.min.js.map"
+          done
+
+          echo "All JavaScript files and source maps collected."
+
+      - name: 10. Save JavaScript files for download
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: CollabMatch-Generated-JavaScript
+          path: export/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 11. PHPUnit functional testing
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: moodle-plugin-ci phpunit --fail-on-warning
+
+      - name: 12. Display detailed PHPUnit diagnostics
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          cd "$GITHUB_WORKSPACE/moodle"
+          vendor/bin/phpunit \
+            --configuration public/mod/collabmatch/phpunit.xml \
+            --display-notices \
+            --display-deprecations \
+            --display-phpunit-deprecations \
+            --display-warnings

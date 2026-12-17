@@ -26,14 +26,13 @@ namespace mod_collabmatch\external;
 
 defined('MOODLE_INTERNAL') || die();
 
-require_once($CFG->libdir . '/externallib.php');
 require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
 
 use context_module;
-use external_api;
-use external_function_parameters;
-use external_single_structure;
-use external_value;
+use core_external\external_api;
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_value;
 use stdClass;
 
 /**
@@ -44,7 +43,6 @@ use stdClass;
  * @package mod_collabmatch
  */
 class start_single_player extends external_api {
-
     /**
      * Parameters definition.
      *
@@ -78,55 +76,64 @@ class start_single_player extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
+        require_capability('mod/collabmatch:play', $context);
 
-        $existinggames = $DB->get_records_select(
-            'collabmatch_game',
-            'collabmatchid = ? AND playera = ? AND (playerb = 0 OR playerb IS NULL) AND status IN (?, ?, ?)',
-            [$collabmatch->id, $USER->id, 'active', 'waiting', 'invited'],
-            'id DESC',
-            '*',
-            0,
-            1
+        return \mod_collabmatch\player_lock::run(
+            $collabmatch->id,
+            [$USER->id],
+            static function () use ($collabmatch): array {
+                global $DB, $USER;
+
+                $existinggames = $DB->get_records_select(
+                    'collabmatch_game',
+                    'collabmatchid = ? AND playera = ? AND (playerb = 0 OR playerb IS NULL) AND status IN (?, ?, ?)',
+                    [$collabmatch->id, $USER->id, 'active', 'waiting', 'invited'],
+                    'id DESC',
+                    '*',
+                    0,
+                    1
+                );
+
+                $existinggame = $existinggames ? reset($existinggames) : false;
+                if ($existinggame) {
+                    return [
+                        'success' => true,
+                        'gameid' => (int)$existinggame->id,
+                        'status' => (string)$existinggame->status,
+                        'currentturn' => (int)$existinggame->currentturn,
+                        'message' => get_string('singleplayergamereused', 'mod_collabmatch'),
+                    ];
+                }
+
+                $transaction = $DB->start_delegated_transaction();
+
+                $newgame = new stdClass();
+                $newgame->collabmatchid = $collabmatch->id;
+                $newgame->playera = (int)$USER->id;
+                $newgame->playerb = 0;
+                $newgame->currentturn = (int)$USER->id;
+                $newgame->status = 'active';
+                $newgame->timecreated = time();
+                $newgame->timemodified = time();
+                $newgame->lastmove = '';
+                $newgame->lastplayer = 0;
+                $newgame->lastmovetime = 0;
+
+                $newgame->id = $DB->insert_record('collabmatch_game', $newgame);
+
+                collabmatch_update_grades($collabmatch, $USER->id);
+
+                $transaction->allow_commit();
+
+                return [
+                    'success' => true,
+                    'gameid' => (int)$newgame->id,
+                    'status' => (string)$newgame->status,
+                    'currentturn' => (int)$newgame->currentturn,
+                    'message' => get_string('singleplayergamestarted', 'mod_collabmatch'),
+                ];
+            }
         );
-
-        $existinggame = $existinggames ? reset($existinggames) : false;
-        if ($existinggame) {
-            return [
-                'success' => true,
-                'gameid' => (int)$existinggame->id,
-                'status' => (string)$existinggame->status,
-                'currentturn' => (int)$existinggame->currentturn,
-                'message' => get_string('singleplayergamereused', 'mod_collabmatch'),
-            ];
-        }
-
-        $transaction = $DB->start_delegated_transaction();
-
-        $newgame = new stdClass();
-        $newgame->collabmatchid = $collabmatch->id;
-        $newgame->playera = (int)$USER->id;
-        $newgame->playerb = 0;
-        $newgame->currentturn = (int)$USER->id;
-        $newgame->status = 'active';
-        $newgame->timecreated = time();
-        $newgame->timemodified = time();
-        $newgame->lastmove = '';
-        $newgame->lastplayer = 0;
-        $newgame->lastmovetime = 0;
-
-        $newgame->id = $DB->insert_record('collabmatch_game', $newgame);
-
-        collabmatch_update_grades($collabmatch, $USER->id);
-
-        $transaction->allow_commit();
-
-        return [
-            'success' => true,
-            'gameid' => (int)$newgame->id,
-            'status' => (string)$newgame->status,
-            'currentturn' => (int)$newgame->currentturn,
-            'message' => get_string('singleplayergamestarted', 'mod_collabmatch'),
-        ];
     }
 
     /**

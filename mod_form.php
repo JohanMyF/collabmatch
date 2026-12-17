@@ -32,7 +32,6 @@ require_once($CFG->dirroot . '/course/moodleform_mod.php');
  * @package    mod_collabmatch
  */
 class mod_collabmatch_mod_form extends moodleform_mod {
-
     /**
      * Defines the form fields.
      */
@@ -98,6 +97,27 @@ class mod_collabmatch_mod_form extends moodleform_mod {
             "Springbok|South Africa\nLion|Habitat\nMona Lisa|Painting\nEdison|Invention"
         );
 
+        $this->add_play_settings();
+
+        $this->standard_grading_coursemodule_elements();
+
+        $mform->addElement(
+            'static',
+            'gradingguidance',
+            '',
+            get_string('gradingguidance', 'mod_collabmatch')
+        );
+
+        $this->standard_coursemodule_elements();
+        $this->add_action_buttons();
+    }
+
+    /**
+     * Add the turn timer and player instructions in the content section.
+     */
+    private function add_play_settings(): void {
+        $mform = $this->_form;
+
         $mform->addElement(
             'advcheckbox',
             'timerenabled',
@@ -134,18 +154,6 @@ class mod_collabmatch_mod_form extends moodleform_mod {
             '',
             get_string('teacherinfotext', 'mod_collabmatch')
         );
-
-        $this->standard_grading_coursemodule_elements();
-
-        $mform->addElement(
-            'static',
-            'gradingguidance',
-            '',
-            get_string('gradingguidance', 'mod_collabmatch')
-        );
-
-        $this->standard_coursemodule_elements();
-        $this->add_action_buttons();
     }
 
     /**
@@ -162,52 +170,19 @@ class mod_collabmatch_mod_form extends moodleform_mod {
             $errors['prompttext'] = get_string('errorpromptrequired', 'mod_collabmatch');
         }
 
-        $zonelines = preg_split('/\r\n|\r|\n/', (string)$data['targetzones']);
-        $cleanzones = [];
-        foreach ($zonelines as $line) {
-            $line = trim($line);
-            if ($line !== '') {
-                $cleanzones[] = $line;
-            }
-        }
+        $cleanzones = self::content_lines((string)$data['targetzones']);
         if (count($cleanzones) < 1) {
             $errors['targetzones'] = get_string('errorzonecount', 'mod_collabmatch');
         }
 
-        $pairlines = preg_split('/\r\n|\r|\n/', (string)$data['matchpairs']);
-        $cleanpairs = [];
-        foreach ($pairlines as $line) {
-            $line = trim($line);
-            if ($line !== '') {
-                $cleanpairs[] = $line;
-            }
+        $pairerror = self::match_pair_error((string)$data['matchpairs']);
+        if ($pairerror !== null) {
+            $errors['matchpairs'] = $pairerror;
         }
 
-        if (count($cleanpairs) < 1) {
-            $errors['matchpairs'] = get_string('errorpaircount', 'mod_collabmatch');
-        } else {
-            foreach ($cleanpairs as $pairline) {
-                if (substr_count($pairline, '|') !== 1) {
-                    $errors['matchpairs'] = get_string('errorpairformat', 'mod_collabmatch');
-                    break;
-                }
-
-                [$item, $zone] = array_map('trim', explode('|', $pairline, 2));
-                if ($item === '' || $zone === '') {
-                    $errors['matchpairs'] = get_string('errorpairemptyparts', 'mod_collabmatch');
-                    break;
-                }
-            }
-        }
-
-        if (!empty($data['timerenabled'])) {
-            $timeseconds = (int)($data['timeseconds'] ?? 0);
-            if ($timeseconds < 5) {
-                $errors['timeseconds'] = get_string('errortimesecondsmin', 'mod_collabmatch');
-            }
-            if ($timeseconds > 600) {
-                $errors['timeseconds'] = get_string('errortimesecondsmax', 'mod_collabmatch');
-            }
+        $timererror = self::turn_timer_error($data);
+        if ($timererror !== null) {
+            $errors['timeseconds'] = $timererror;
         }
 
         if (trim((string)($data['howitworkstext'] ?? '')) === '') {
@@ -215,5 +190,67 @@ class mod_collabmatch_mod_form extends moodleform_mod {
         }
 
         return $errors;
+    }
+
+    /**
+     * Trim the lines in either content field and ignore only blank lines.
+     *
+     * @param string $text Teacher-supplied content.
+     * @return array Nonempty lines in their original order.
+     */
+    private static function content_lines(string $text): array {
+        $lines = preg_split('/\r\n|\r|\n/', $text);
+        $result = [];
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line !== '') {
+                $result[] = $line;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Report the first invalid matching pair.
+     *
+     * @param string $text Submitted matching pairs.
+     * @return string|null Error message or null for valid input.
+     */
+    private static function match_pair_error(string $text): ?string {
+        $pairs = self::content_lines($text);
+        if (!$pairs) {
+            return get_string('errorpaircount', 'mod_collabmatch');
+        }
+
+        foreach ($pairs as $pair) {
+            if (substr_count($pair, '|') !== 1) {
+                return get_string('errorpairformat', 'mod_collabmatch');
+            }
+            [$item, $zone] = array_map('trim', explode('|', $pair, 2));
+            if ($item === '' || $zone === '') {
+                return get_string('errorpairemptyparts', 'mod_collabmatch');
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Check the time limit only when the teacher enables the timer.
+     *
+     * @param array $data Submitted activity settings.
+     * @return string|null Error message or null for valid input.
+     */
+    private static function turn_timer_error(array $data): ?string {
+        if (empty($data['timerenabled'])) {
+            return null;
+        }
+        $timeseconds = (int)($data['timeseconds'] ?? 0);
+        if ($timeseconds < 5) {
+            return get_string('errortimesecondsmin', 'mod_collabmatch');
+        }
+        if ($timeseconds > 600) {
+            return get_string('errortimesecondsmax', 'mod_collabmatch');
+        }
+        return null;
     }
 }

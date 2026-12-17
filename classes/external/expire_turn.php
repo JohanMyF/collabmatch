@@ -26,14 +26,13 @@ namespace mod_collabmatch\external;
 
 defined('MOODLE_INTERNAL') || die();
 
-require_once($CFG->libdir . '/externallib.php');
 require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
 
 use context_module;
-use external_api;
-use external_function_parameters;
-use external_single_structure;
-use external_value;
+use core_external\external_api;
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_value;
 
 /**
  * Class expire_turn
@@ -43,7 +42,6 @@ use external_value;
  * @package mod_collabmatch
  */
 class expire_turn extends external_api {
-
     /**
      * Parameters definition.
      *
@@ -77,76 +75,85 @@ class expire_turn extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
+        require_capability('mod/collabmatch:play', $context);
 
-        $games = $DB->get_records_select(
-            'collabmatch_game',
-            'collabmatchid = ? AND (playera = ? OR playerb = ?) AND status = ?',
-            [$collabmatch->id, $USER->id, $USER->id, 'active'],
-            'id DESC',
-            '*',
-            0,
-            1
-        );
+        return \mod_collabmatch\player_lock::run(
+            $collabmatch->id,
+            [$USER->id],
+            static function () use ($collabmatch): array {
+                global $DB, $USER;
 
-        $game = $games ? reset($games) : false;
+                $games = $DB->get_records_select(
+                    'collabmatch_game',
+                    'collabmatchid = ? AND (playera = ? OR playerb = ?) AND status = ?',
+                    [$collabmatch->id, $USER->id, $USER->id, 'active'],
+                    'id DESC',
+                    '*',
+                    0,
+                    1
+                );
 
-        if (!$game) {
-            return [
-                'success' => false,
-                'gameid' => 0,
-                'status' => 'finished',
-                'currentturn' => 0,
-                'message' => get_string('noactivegamefound', 'mod_collabmatch'),
-            ];
-        }
+                $game = $games ? reset($games) : false;
 
-        if ((int)$game->currentturn !== (int)$USER->id) {
-            return [
-                'success' => false,
-                'gameid' => (int)$game->id,
-                'status' => (string)$game->status,
-                'currentturn' => (int)$game->currentturn,
-                'message' => get_string('turnalreadychanged', 'mod_collabmatch'),
-            ];
-        }
+                if (!$game) {
+                    return [
+                        'success' => false,
+                        'gameid' => 0,
+                        'status' => 'finished',
+                        'currentturn' => 0,
+                        'message' => get_string('noactivegamefound', 'mod_collabmatch'),
+                    ];
+                }
 
-        $transaction = $DB->start_delegated_transaction();
+                if ((int)$game->currentturn !== (int)$USER->id) {
+                    return [
+                        'success' => false,
+                        'gameid' => (int)$game->id,
+                        'status' => (string)$game->status,
+                        'currentturn' => (int)$game->currentturn,
+                        'message' => get_string('turnalreadychanged', 'mod_collabmatch'),
+                    ];
+                }
 
-        $timeoutmessage = get_string('turnexpiredmessage', 'mod_collabmatch', fullname($USER));
+                $transaction = $DB->start_delegated_transaction();
 
-        $game->lastmove = $timeoutmessage;
-        $game->lastplayer = (int)$USER->id;
-        $game->lastmovetime = time();
+                $timeoutmessage = get_string('turnexpiredmessage', 'mod_collabmatch', fullname($USER));
 
-        if (!empty($game->playerb)) {
-            if ((int)$USER->id === (int)$game->playera) {
-                $game->currentturn = (int)$game->playerb;
-            } else {
-                $game->currentturn = (int)$game->playera;
+                $game->lastmove = $timeoutmessage;
+                $game->lastplayer = (int)$USER->id;
+                $game->lastmovetime = time();
+
+                if (!empty($game->playerb)) {
+                    if ((int)$USER->id === (int)$game->playera) {
+                        $game->currentturn = (int)$game->playerb;
+                    } else {
+                        $game->currentturn = (int)$game->playera;
+                    }
+                } else {
+                    $game->currentturn = (int)$USER->id;
+                }
+
+                $game->timemodified = time();
+                $DB->update_record('collabmatch_game', $game);
+
+                collabmatch_update_grades($collabmatch, $USER->id);
+
+                if (!empty($game->playerb)) {
+                    $other = ((int)$USER->id === (int)$game->playera) ? $game->playerb : $game->playera;
+                    collabmatch_update_grades($collabmatch, $other);
+                }
+
+                $transaction->allow_commit();
+
+                return [
+                    'success' => true,
+                    'gameid' => (int)$game->id,
+                    'status' => (string)$game->status,
+                    'currentturn' => (int)$game->currentturn,
+                    'message' => $timeoutmessage,
+                ];
             }
-        } else {
-            $game->currentturn = (int)$USER->id;
-        }
-
-        $game->timemodified = time();
-        $DB->update_record('collabmatch_game', $game);
-
-        collabmatch_update_grades($collabmatch, $USER->id);
-
-        if (!empty($game->playerb)) {
-            $other = ((int)$USER->id === (int)$game->playera) ? $game->playerb : $game->playera;
-            collabmatch_update_grades($collabmatch, $other);
-        }
-
-        $transaction->allow_commit();
-
-        return [
-            'success' => true,
-            'gameid' => (int)$game->id,
-            'status' => (string)$game->status,
-            'currentturn' => (int)$game->currentturn,
-            'message' => $timeoutmessage,
-        ];
+        );
     }
 
     /**

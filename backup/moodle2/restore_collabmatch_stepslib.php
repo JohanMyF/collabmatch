@@ -22,15 +22,12 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Structure step to restore the CollabMatch activity.
  *
  * @package    mod_collabmatch
  */
-class restore_collabmatch_activity_structure_step extends restore_activity_structure_step {
-
+class restore_collabmatch_structure_step extends restore_activity_structure_step {
     /**
      * Define the structure paths to process.
      *
@@ -66,6 +63,6 @@ class restore_collabmatch_activity_structure_step extends restore_activity_struc
      * After execution.
      */
     protected function after_execute() {
-        // No related files restored yet.
+        $this->add_related_files('mod_collabmatch', 'intro', null);
     }
 }

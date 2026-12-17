@@ -24,67 +24,64 @@ define([], function() {
     'use strict';
 
     /**
-     * Initialise the help panel toggle.
-     *
-     * @param {string} buttonId
-     * @param {string} panelId
-     * @param {number|string} autocloseMs
+     * Give a fresh turn, invitation or result a reading position after a game reload.
      */
-    function init(buttonId, panelId, autocloseMs) {
+    function focusUpdate() {
+        var navigation = window.performance.getEntriesByType('navigation')[0];
+        if (!navigation || navigation.type !== 'reload' || document.activeElement !== document.body) {
+            return;
+        }
+
+        var target = document.querySelector('.collabmatch-min .collabmatch-finished-message') ||
+            document.querySelector('.collabmatch-min .collabmatch-turn-banner h3') ||
+            document.querySelector('.collabmatch-min .collabmatch-grid h3');
+        var join = document.querySelector('.collabmatch-min [data-join-gameid]');
+        if (join) {
+            target = join.parentElement.querySelector('h3');
+        }
+        if (!target) {
+            return;
+        }
+
+        var description = document.getElementById('collabmatch-turn-description');
+        if (description) {
+            var latest = document.querySelector('.collabmatch-min .collabmatch-move-row');
+            if (latest) {
+                latest.id = 'collabmatch-latest-move';
+            }
+            target.setAttribute('aria-describedby', description.id + (latest ? ' ' + latest.id : ''));
+        }
+        target.setAttribute('tabindex', '-1');
+        target.focus();
+    }
+
+    /**
+     * Keep instructions available until the learner closes them.
+     *
+     * @param {string} buttonId Help toggle ID.
+     * @param {string} panelId Instructions panel ID.
+     */
+    function init(buttonId, panelId) {
         var button = document.getElementById(buttonId);
         var panel = document.getElementById(panelId);
-        var hideTimer = null;
-        var delay = parseInt(autocloseMs, 10);
-
         if (!button || !panel) {
             return;
         }
 
-        if (isNaN(delay) || delay < 0) {
-            delay = 3000;
-        }
+        var pageHistory = window.history;
+        var navigation = window.performance.getEntriesByType('navigation')[0];
+        var reopen = navigation && navigation.type === 'reload' && pageHistory.state && pageHistory.state.collabmatchHelp;
+        panel.classList.toggle('is-open', Boolean(reopen));
+        button.setAttribute('aria-expanded', String(Boolean(reopen)));
 
-        /**
-         * Close the panel and clear any pending timer.
-         */
-        function closePanel() {
-            panel.classList.remove('is-open');
-            button.setAttribute('aria-expanded', 'false');
-
-            if (hideTimer !== null) {
-                window.clearTimeout(hideTimer);
-                hideTimer = null;
-            }
-        }
-
-        /**
-         * Open the panel and start the auto-close timer.
-         */
-        function openPanel() {
-            panel.classList.add('is-open');
-            button.setAttribute('aria-expanded', 'true');
-
-            if (hideTimer !== null) {
-                window.clearTimeout(hideTimer);
-            }
-
-            hideTimer = window.setTimeout(function() {
-                closePanel();
-            }, delay);
-        }
-
-        button.addEventListener('click', function(e) {
-            e.preventDefault();
-
-            if (panel.classList.contains('is-open')) {
-                closePanel();
-            } else {
-                openPanel();
-            }
+        button.addEventListener('click', function() {
+            var open = panel.classList.toggle('is-open');
+            button.setAttribute('aria-expanded', String(open));
+            pageHistory.replaceState(Object.assign({}, pageHistory.state, {collabmatchHelp: open}), '');
         });
+
+        focusUpdate();
     }
 
-    return {
-        init: init
-    };
+    return {init: init};
 });

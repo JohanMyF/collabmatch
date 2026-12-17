@@ -26,16 +26,15 @@ namespace mod_collabmatch\external;
 
 defined('MOODLE_INTERNAL') || die();
 
-require_once($CFG->libdir . '/externallib.php');
 require_once($CFG->libdir . '/messagelib.php');
 require_once($CFG->dirroot . '/mod/collabmatch/lib.php');
 
 use context_module;
 use core_user;
-use external_api;
-use external_function_parameters;
-use external_single_structure;
-use external_value;
+use core_external\external_api;
+use core_external\external_function_parameters;
+use core_external\external_single_structure;
+use core_external\external_value;
 use moodle_exception;
 use stdClass;
 
@@ -47,7 +46,6 @@ use stdClass;
  * @package mod_collabmatch
  */
 class invite_player extends external_api {
-
     /**
      * Parameters definition.
      *
@@ -84,6 +82,7 @@ class invite_player extends external_api {
         $context = context_module::instance($cm->id);
         self::validate_context($context);
         require_capability('mod/collabmatch:view', $context);
+        require_capability('mod/collabmatch:play', $context);
 
         $inviteeuserid = (int)$params['inviteeuserid'];
 
@@ -102,14 +101,71 @@ class invite_player extends external_api {
             throw new moodle_exception('inviteenotenrolled', 'mod_collabmatch');
         }
 
+        if (
+            !has_capability('mod/collabmatch:view', $context, $inviteeuserid) ||
+            !has_capability('mod/collabmatch:play', $context, $inviteeuserid)
+        ) {
+            throw new moodle_exception('invalidinvitee', 'mod_collabmatch');
+        }
+
+        return \mod_collabmatch\player_lock::run(
+            $collabmatch->id,
+            [$USER->id, $inviteeuserid],
+            static function () use ($collabmatch, $cm, $inviteeuserid, $invitee): array {
+                global $DB, $USER;
+
+                self::require_available_players($collabmatch->id, $USER->id, $inviteeuserid);
+
+                $transaction = $DB->start_delegated_transaction();
+
+                $newsession = new stdClass();
+                $newsession->collabmatchid = $collabmatch->id;
+                $newsession->playera = (int)$USER->id;
+                $newsession->playerb = $inviteeuserid;
+                $newsession->currentturn = (int)$USER->id;
+                $newsession->status = 'invited';
+                $newsession->timecreated = time();
+                $newsession->timemodified = time();
+                $newsession->lastmove = '';
+                $newsession->lastplayer = 0;
+                $newsession->lastmovetime = 0;
+
+                $newsession->id = $DB->insert_record('collabmatch_game', $newsession);
+
+                self::notify_invitee($cm->id, $newsession->id, $collabmatch->name, $invitee);
+
+                $transaction->allow_commit();
+
+                return [
+                    'success' => true,
+                    'gameid' => (int)$newsession->id,
+                    'status' => (string)$newsession->status,
+                    'inviteeuserid' => $inviteeuserid,
+                    'message' => get_string('invitesent', 'mod_collabmatch', fullname($invitee)),
+                ];
+            }
+        );
+    }
+
+    /**
+     * Check both players for unfinished games in this activity.
+     *
+     * @param int $activityid Activity instance ID.
+     * @param int $senderid Inviting learner ID.
+     * @param int $inviteeuserid Invited learner ID.
+     * @throws moodle_exception If either player is busy.
+     */
+    private static function require_available_players(int $activityid, int $senderid, int $inviteeuserid): void {
+        global $DB;
+
         // Prevent either learner from being tied up in another non-finished game for this activity.
         $busyparams = [
-            $collabmatch->id,
+            $activityid,
             'active',
             'invited',
             'waiting',
-            $USER->id,
-            $USER->id,
+            $senderid,
+            $senderid,
             $inviteeuserid,
             $inviteeuserid,
         ];
@@ -132,27 +188,22 @@ class invite_player extends external_api {
         if ($busyrecord) {
             throw new moodle_exception('playeralreadybusy', 'mod_collabmatch');
         }
+    }
 
-        $transaction = $DB->start_delegated_transaction();
+    /**
+     * Send the invitation and link to the shared game.
+     *
+     * @param int $cmid Course module ID.
+     * @param int $gameid Newly created game ID.
+     * @param string $activityname Activity name for the notification.
+     * @param stdClass $invitee Recipient of the invitation.
+     */
+    private static function notify_invitee(int $cmid, int $gameid, string $activityname, stdClass $invitee): void {
+        global $USER;
 
-        $newsession = new stdClass();
-        $newsession->collabmatchid = $collabmatch->id;
-        $newsession->playera = (int)$USER->id;
-        $newsession->playerb = $inviteeuserid;
-        $newsession->currentturn = (int)$USER->id;
-        $newsession->status = 'invited';
-        $newsession->timecreated = time();
-        $newsession->timemodified = time();
-        $newsession->lastmove = '';
-        $newsession->lastplayer = 0;
-        $newsession->lastmovetime = 0;
-
-        $newsession->id = $DB->insert_record('collabmatch_game', $newsession);
-
-        // Send Moodle notification.
         $joinurl = new \moodle_url('/mod/collabmatch/view.php', [
-            'id' => $cm->id,
-            'gameid' => $newsession->id,
+            'id' => $cmid,
+            'gameid' => $gameid,
             'join' => 1,
         ]);
 
@@ -161,7 +212,7 @@ class invite_player extends external_api {
         $message->name = 'gameinvite';
         $message->userfrom = $USER;
         $message->userto = $invitee;
-        $message->subject = get_string('invitesubject', 'mod_collabmatch', format_string($collabmatch->name));
+        $message->subject = get_string('invitesubject', 'mod_collabmatch', format_string($activityname));
         $message->fullmessage =
             fullname($USER) . ' ' .
             get_string('invitefullmessage', 'mod_collabmatch') . "\n\n" .
@@ -176,19 +227,9 @@ class invite_player extends external_api {
         $message->smallmessage = get_string('invitesmallmessage', 'mod_collabmatch', fullname($USER));
         $message->notification = 1;
         $message->contexturl = $joinurl->out(false);
-        $message->contexturlname = format_string($collabmatch->name);
+        $message->contexturlname = format_string($activityname);
 
         message_send($message);
-
-        $transaction->allow_commit();
-
-        return [
-            'success' => true,
-            'gameid' => (int)$newsession->id,
-            'status' => (string)$newsession->status,
-            'inviteeuserid' => $inviteeuserid,
-            'message' => get_string('invitesent', 'mod_collabmatch', fullname($invitee)),
-        ];
     }
 
     /**
